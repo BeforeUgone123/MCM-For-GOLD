@@ -99,7 +99,7 @@ command -v sha256sum >/dev/null && sha256sum -c MANIFEST.sha256 || shasum -a 256
 
 # 重建清单时基于版本控制内容，不要用文件系统遍历——否则 .DS_Store / __pycache__
 # 这类被 .gitignore 忽略的产物会混进清单，使其随开发机环境漂移
-git ls-files | grep -v '^MANIFEST.sha256$' | LC_ALL=C sort -f | xargs shasum -a 256 > MANIFEST.sha256
+git ls-files | grep -v '^MANIFEST.sha256$' | xargs shasum -a 256 > MANIFEST.sha256
 ```
 
 `tests/trigger_cases.json` 是前向触发评估样本，不是静态校验通过的替代品。发布后仍须在
