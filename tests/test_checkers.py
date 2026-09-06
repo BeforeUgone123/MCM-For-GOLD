@@ -179,6 +179,32 @@ class SearchDisciplineChecks(unittest.TestCase):
             self.assertEqual(proc.returncode, 1)
             self.assertIn("FORBIDDEN_DOMAIN_IN_ARTIFACT", proc.stdout)
 
+    def test_mixed_case_domains_in_supported_text_formats_are_rejected(self) -> None:
+        for suffix in (".tex", ".ipynb", ".bib", ".md"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                self._workspace(tmp)
+                (tmp / f"Paper-Outputs/paper/reference{suffix}").write_text(
+                    "https://GitHub.com/foo/bar", encoding="utf-8")
+                proc = _run("verify_search_discipline.py", "--workspace", str(tmp))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("FORBIDDEN_DOMAIN_IN_ARTIFACT", proc.stdout)
+
+    def test_docx_domain_split_across_runs_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self._workspace(tmp)
+            path = tmp / "Paper-Outputs/paper/reader.docx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml", (
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    '<w:body><w:p><w:r><w:t>https://Git</w:t></w:r>'
+                    '<w:r><w:t>Hub.com/foo/bar</w:t></w:r></w:p></w:body></w:document>'))
+            proc = _run("verify_search_discipline.py", "--workspace", str(tmp))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("reader.docx:1", proc.stdout)
+            self.assertIn("FORBIDDEN_DOMAIN_IN_ARTIFACT", proc.stdout)
+
     def test_rehearsal_mode_downgrades(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)

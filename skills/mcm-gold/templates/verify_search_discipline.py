@@ -28,12 +28,14 @@ import argparse
 import json
 import re
 import sys
+import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 RULES = Path(__file__).resolve().parents[1] / "references" / "rules-2026.md"
 
 DOMAIN_LINE_RE = re.compile(r"^-\s+\*\*禁入域名[^*]*\*\*：(.+)$", re.M)
-BACKTICKED_RE = re.compile(r"`([a-z0-9.-]+\.[a-z]{2,})`")
+BACKTICKED_RE = re.compile(r"`([a-z0-9.-]+\.[a-z]{2,})`", re.I)
 
 # 登记误命中的专用文件：出现域名是它们的职责
 LOG_FILES = {"SEARCH_LOG.md", "RISKS.md"}
@@ -43,7 +45,7 @@ DISCARD_MARKERS = ("弃用", "未采用", "不采用", "不得采用", "误命�
                    "已关闭", "排除", "REJECTED", "DISCARDED", "NOT_ADOPTED")
 
 TEXT_SUFFIXES = {".md", ".tex", ".csv", ".txt", ".bib", ".json", ".yaml", ".yml",
-                 ".py", ".r", ".m", ".sh"}
+                 ".py", ".r", ".m", ".sh", ".ipynb", ".docx"}
 
 SKIP_DIRS = {"Competition-Materials"}      # 官方原件，只读，不由我们负责
 CACHE_DIRS = {".venv", "venv", "__pycache__", "node_modules", ".git"}
@@ -53,7 +55,7 @@ def parse_forbidden_domains(path: Path) -> list[str]:
     match = DOMAIN_LINE_RE.search(path.read_text(encoding="utf-8"))
     if not match:
         return []
-    return sorted(set(BACKTICKED_RE.findall(match.group(1))))
+    return sorted({domain.lower() for domain in BACKTICKED_RE.findall(match.group(1))})
 
 
 def iter_text_files(root: Path):
@@ -71,6 +73,16 @@ def iter_text_files(root: Path):
                 stack.append(child)
             elif child.suffix.lower() in TEXT_SUFFIXES:
                 yield child
+
+
+def read_lines(path: Path) -> list[str]:
+    if path.suffix.lower() == ".docx":
+        with zipfile.ZipFile(path) as archive:
+            document = ET.fromstring(archive.read("word/document.xml"))
+        namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        # Word 会把一个 URL 拆进多个 run；在段内拼回文本，避免样式分段绕过。
+        return ["".join(node.itertext()) for node in document.iter(namespace + "p")]
+    return path.read_text(encoding="utf-8", errors="ignore").splitlines()
 
 
 def main() -> int:
@@ -101,14 +113,15 @@ def main() -> int:
     hits: list[dict] = []
 
     for path in iter_text_files(workspace):
-        try:
-            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-        except OSError:
-            continue
         relative = path.relative_to(workspace).as_posix()
+        try:
+            lines = read_lines(path)
+        except (OSError, zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+            errors.append(f"ARTIFACT_READ_ERROR {relative}: {exc}")
+            continue
         in_log = path.name in LOG_FILES
         for number, line in enumerate(lines, start=1):
-            found = [d for d in domains if d in line]
+            found = [d for d in domains if d in line.lower()]
             if not found:
                 continue
             marked = any(marker in line for marker in DISCARD_MARKERS)
