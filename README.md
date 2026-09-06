@@ -64,6 +64,8 @@ ${CODEX_HOME:-$HOME/.codex}/skills/
 
 当前版本已晋升为 live。十个 skill 必须保持同级安装；发布状态、已验证项和上线后验证债见 `CANDIDATE_STATUS.md` 与 `GROUP.yaml`。
 
+在候选仓库 `main` 干净树上运行 `bash tooling/sync_install.sh --check` 检查七处副本方向，再运行 `bash tooling/sync_install.sh` 同步十个目录；脚本以同路径 Git 祖先内容判定落后，遇副本独有内容即停止，备份写入 `.git/sync-install-backups/`，完成后反向 diff 必须为空。同步后可用 `CODEX_HOME="$HOME/.codex" python3 -m unittest discover -s tests -p test_repository.py -k explicit_codex -v` 检查安装一致性。
+
 ## 2026 官方规则快照
 
 用户提供的三份 2026 细则按内容重命名后保存在 `sources/official/2026/`，PDF 字节未改写，并由 `SOURCE_PDFS.sha256` 单独锁定：参赛规则、AI 工具使用规定、论文格式规范。可执行摘要在 `skills/mcm-gold/references/rules-2026.md`；摘要不替代原文，争议条款必须回查 PDF。

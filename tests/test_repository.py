@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -40,6 +41,18 @@ class RepositoryIntegrityTests(unittest.TestCase):
                                         skill.read_text(encoding="utf-8")))
                 missing = set(required + DOC_GATE_UNIVERSAL) - linked
                 self.assertFalse(missing, f"{stage} missing: {sorted(missing)}")
+
+    def test_explicit_codex_install_matches_repository(self) -> None:
+        codex_root = os.environ.get("CODEX_HOME")
+        if not codex_root or not (Path(codex_root) / "skills/mcm-gold").is_dir():
+            self.skipTest("未配置已安装 mcm-gold 的 CODEX_HOME；同步后显式设置再验证")
+        for source in sorted((ROOT / "skills").glob("mcm-gold*")):
+            result = subprocess.run(
+                ["diff", "-rq", "--exclude=__pycache__", "--exclude=.DS_Store",
+                 str(Path(codex_root) / "skills" / source.name), str(source)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_group_validator_passes(self) -> None:
         result = subprocess.run(
