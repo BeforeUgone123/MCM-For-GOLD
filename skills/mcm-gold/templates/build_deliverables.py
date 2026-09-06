@@ -32,8 +32,9 @@ import zipfile
 from pathlib import Path
 
 SIZE_LIMIT = 20 * 1024 * 1024  # 20 MB，规则规定的单文件上限
-# 不进 support.zip 的噪声：编译中间件与系统产物。列表保守，宁可多带也不误删证据。
-EXCLUDE_NAMES = {".DS_Store", "__pycache__", ".ipynb_checkpoints"}
+# 不进 support.zip 的系统产物、版本库、环境与凭据。危险项同时报错。
+PRIVATE_NAMES = {".git", ".venv", "venv", ".svn", ".hg", ".env", "node_modules"}
+EXCLUDE_NAMES = {".DS_Store", "__pycache__", ".ipynb_checkpoints"} | PRIVATE_NAMES
 EXCLUDE_SUFFIXES = {".aux", ".log", ".out", ".toc", ".synctex.gz", ".pyc"}
 # 台账类文件归 archive/，不随提交包上传。
 ARCHIVE_PATTERNS = (
@@ -101,6 +102,15 @@ def main() -> int:
         emit({"status": "FAIL", "errors": errors, "warnings": warnings}, args.output)
         return 1
 
+    for path in sorted(args.support_src.rglob("*")):
+        relative = path.relative_to(args.support_src)
+        if any(part in EXCLUDE_NAMES for part in relative.parts[:-1]):
+            continue
+        if path.name in PRIVATE_NAMES:
+            errors.append(f"PRIVATE_SUPPORT_ENTRY 已排除版本库/环境/凭据：{relative}")
+        elif path.is_dir() and path.name.startswith(".") and path.name not in EXCLUDE_NAMES:
+            errors.append(f"HIDDEN_SUPPORT_DIRECTORY 未知隐藏目录：{relative}；须人工检查并移出支撑材料")
+
     submission = root / "submission"
     staging = root / "staging" / "support"
     print_dir = root / "print"
@@ -114,6 +124,8 @@ def main() -> int:
     staging.mkdir(parents=True)
     copied = 0
     for path in visible_files(args.support_src):
+        if any(part.startswith(".") for part in path.relative_to(args.support_src).parts[:-1]):
+            continue
         target = staging / path.relative_to(args.support_src)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)

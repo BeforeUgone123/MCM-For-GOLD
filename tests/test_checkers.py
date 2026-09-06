@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +61,42 @@ class TemplateScriptsAreLoadable(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0,
                                  f"{path.name} --help 失败：{proc.stderr[-400:]}")
                 self.assertTrue(proc.stdout.strip())
+
+
+class DeliverableChecks(unittest.TestCase):
+    def test_private_directories_are_excluded_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            support = root / "_support_src"
+            for name, content in {".git/config": "name = X\nemail = x@y", ".venv/lib/x.py": "pass"}.items():
+                path = support / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            (support / "README.md").write_text("Run instructions")
+            paper = root / "paper.pdf"
+            paper.write_bytes(b"%PDF-1.4")
+            proc = _run("build_deliverables.py", "--workspace", str(root),
+                        "--support-src", str(support), "--submission-pdf", str(paper))
+            with zipfile.ZipFile(root / "Paper-Outputs/deliverables/submission/support.zip") as archive:
+                self.assertFalse(any(n.startswith((".git/", ".venv/")) for n in archive.namelist()), archive.namelist())
+            report = json.loads(proc.stdout)
+            self.assertTrue(report["errors"], report)
+            self.assertEqual(report["status"], "FAIL")
+
+    def test_unknown_hidden_directory_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            support = root / "_support_src"
+            (support / ".private").mkdir(parents=True)
+            (support / ".private/identity.txt").write_text("private")
+            (support / "README.md").write_text("Run instructions")
+            paper = root / "paper.pdf"
+            paper.write_bytes(b"%PDF-1.4")
+            proc = _run("build_deliverables.py", "--workspace", str(root),
+                        "--support-src", str(support), "--submission-pdf", str(paper))
+            report = json.loads(proc.stdout)
+            self.assertEqual(report["status"], "FAIL", report)
+            self.assertTrue(any("HIDDEN_SUPPORT_DIRECTORY" in e for e in report["errors"]))
 
 
 class EvidenceMapChecks(unittest.TestCase):
