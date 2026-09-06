@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """一键复现入口：运行 src/pN.py，并生成可审计的 RESULTS.jsonl/RESULTS.md。"""
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import datetime as dt

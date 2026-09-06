@@ -6,6 +6,11 @@ set -u
 
 echo "=== 1. Python 与关键包 ==="
 python3 -V 2>&1
+python3 - <<'PY_VERSION' || exit 1
+import sys
+assert sys.version_info >= (3, 10), "支撑包默认按 ≥3.10 写，评委机器用系统 3.9 会失败；README 须写最低版本"
+print("  Python >=3.10  OK；支撑包 README 须写最低版本")
+PY_VERSION
 for p in numpy scipy pandas matplotlib sklearn statsmodels sympy networkx pulp cvxpy openpyxl SALib; do
   python3 - "$p" <<'PY' 2>/dev/null || echo "  $p  MISSING"
 import importlib, sys

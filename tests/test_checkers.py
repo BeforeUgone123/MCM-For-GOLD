@@ -45,6 +45,15 @@ def _run(script: str, *args: str) -> subprocess.CompletedProcess:
 class TemplateScriptsAreLoadable(unittest.TestCase):
     """模块顶层写坏了要当场失败，而不是变成一份空报告。"""
 
+    @unittest.skipUnless(Path("/usr/bin/python3").exists(), "系统 /usr/bin/python3 不存在，跳过兼容性检查")
+    def test_system_python_help(self) -> None:
+        for path in sorted(TEMPLATES.glob("*.py")):
+            with self.subTest(script=path.name):
+                proc = subprocess.run(["/usr/bin/python3", str(path), "--help"],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertIn("usage:", proc.stdout)
+
     def test_every_template_imports(self) -> None:
         for path in sorted(TEMPLATES.glob("*.py")):
             if path.name in IMPORT_EXEMPT:
