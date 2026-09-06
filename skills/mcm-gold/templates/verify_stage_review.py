@@ -106,8 +106,15 @@ def expected_criteria(stage: str) -> dict[str, Decimal]:
     return {**UNIVERSAL, **stage_rows}
 
 
-def validate_score(path: Path, stage: str) -> tuple[list[str], dict[str, Decimal], dict[str, str]]:
+def validate_score(
+    path: Path, stage: str, workspace_root: Path | None = None
+) -> tuple[list[str], dict[str, Decimal], dict[str, str]]:
     errors: list[str] = []
+    # 标准布局是 <workspace>/Review-Results/SCORE；独立评分表默认以所在目录为根。
+    score_directory = path.resolve().parent
+    workspace = (workspace_root or (
+        score_directory.parent if score_directory.name == "Review-Results" else score_directory
+    )).resolve()
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         columns = set(reader.fieldnames or [])
@@ -176,8 +183,34 @@ def validate_score(path: Path, stage: str) -> tuple[list[str], dict[str, Decimal
         observed = row.get("observed", "").strip()
         if not observed or observed.lower() in VAGUE_OBSERVATIONS:
             errors.append(f"SCORE:{line_number} observed 缺实际观察: {observed!r}")
-        if level not in {"MISSING", ""} and not row.get("evidence_paths", "").strip():
+        evidence_paths = [
+            entry.strip() for entry in re.split(r"[;；,，\n]+", row.get("evidence_paths", ""))
+            if entry.strip()
+        ]
+        if level not in {"MISSING", ""} and not evidence_paths:
             errors.append(f"SCORE:{line_number} 非 MISSING 项缺 evidence_paths")
+        for raw_path in evidence_paths:
+            evidence_path = Path(raw_path)
+            if evidence_path.is_absolute() or ".." in evidence_path.parts:
+                errors.append(f"SCORE:{line_number} EVIDENCE_OUTSIDE_WORKSPACE: {raw_path}")
+                continue
+            # 兼容文档中 MCM-Result/Review-Results/... 以及不含工作区名称的相对路径。
+            if evidence_path.parts and evidence_path.parts[0] == workspace.name:
+                evidence_path = Path(*evidence_path.parts[1:])
+            resolved = (workspace / evidence_path).resolve()
+            try:
+                resolved.relative_to(workspace)
+            except ValueError:
+                errors.append(f"SCORE:{line_number} EVIDENCE_OUTSIDE_WORKSPACE: {raw_path}")
+                continue
+            if not resolved.is_file():
+                errors.append(f"SCORE:{line_number} EVIDENCE_MISSING: {raw_path}")
+            else:
+                try:
+                    with resolved.open("rb") as evidence_handle:
+                        evidence_handle.read(1)
+                except OSError as exc:
+                    errors.append(f"SCORE:{line_number} EVIDENCE_UNREADABLE: {raw_path}: {exc}")
         if not row.get("source_review_ids", "").strip():
             errors.append(f"SCORE:{line_number} 缺 source_review_ids")
         if row.get("producer_context_id", "").strip() == row.get(
@@ -239,7 +272,10 @@ def validate_doc_gate(path: Path, stage: str) -> list[str]:
             for token in re.split(r"[,，/、;；\s]+", cells[1])
             if token.strip()
         }
-        if stage not in row_stages and "*" not in row_stages:
+        if "*" in row_stages:
+            errors.append(f"DOC_GATE 禁止通配阶段: {cells[1]}")
+            continue
+        if stage not in row_stages:
             continue
         doc = cells[2].rsplit("/", 1)[-1]
         note = cells[4]
@@ -384,6 +420,16 @@ def validate_summary(
             f"SUMMARY requires_second_review 应为 {str(required_second).lower()}"
         )
 
+    if review_kind == "FINAL":
+        reviews = ["R1"]
+        if required_second or summary.get("requires_second_review") is True:
+            reviews.append("R2")
+        for review in reviews:
+            for artifact, extension in (("SCORE", "csv"), ("SUMMARY", "json"), ("REPORT", "md")):
+                required_path = path.parent / f"{stage}_REVIEW_{artifact}_{review}.{extension}"
+                if not required_path.is_file():
+                    errors.append(f"SUMMARY FINAL_REVIEW_MISSING: {required_path.name}")
+
     derived_status = expected_status(summary, totals)
     if summary.get("status") != derived_status:
         errors.append(
@@ -407,9 +453,13 @@ def main() -> None:
         type=Path,
         help="SKILL_USAGE.md 路径；校验本阶段必读文档登记。必传——省略它曾是绕开门禁的最短路径",
     )
+    parser.add_argument(
+        "--workspace-root", type=Path,
+        help="证据相对路径的工作区根；默认取 SCORE 所在 Review-Results 的父目录，否则取 SCORE 所在目录",
+    )
     args = parser.parse_args()
 
-    errors, totals, metadata = validate_score(args.score, args.stage)
+    errors, totals, metadata = validate_score(args.score, args.stage, args.workspace_root)
     if not errors:
         errors.extend(validate_summary(args.summary, args.stage, totals, metadata))
 

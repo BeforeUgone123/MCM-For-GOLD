@@ -45,7 +45,7 @@ def write_case(
             "multiplier": "1",
             "score": str(weight),
             "observed": f"实际读取并核对 {criterion_id} 对应工件",
-            "evidence_paths": f"MCM-Result/Review-Results/{criterion_id}.json",
+            "evidence_paths": f"evidence/{criterion_id}.json",
             "evidence_ids": "R-001",
             "gate_refs": f"{stage}-G1",
             "deduction_reason": "",
@@ -56,6 +56,9 @@ def write_case(
             "reviewer_context_id": "reviewer-context",
             "reviewed_at": "2026-09-11T12:00:00+08:00",
         }
+        evidence = directory / row["evidence_paths"]
+        evidence.parent.mkdir(exist_ok=True)
+        evidence.write_text("{}", encoding="utf-8")
         if row_override and row_override[0] == criterion_id:
             row.update(row_override[1])
         rows.append(row)
@@ -178,6 +181,113 @@ class StageReviewTests(unittest.TestCase):
             score, summary = write_case(Path(tmp), "T7")
             usage = write_skill_usage(Path(tmp), "T7")
             result = run_verifier("T7", score, summary, usage)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_workspace_prefixed_evidence_resolves_from_standard_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "MCM-Result"
+            directory.mkdir()
+            score, summary = write_case(directory, "T0")
+            review_directory = directory / "Review-Results"
+            review_directory.mkdir()
+            score = score.rename(review_directory / score.name)
+            summary = summary.rename(review_directory / summary.name)
+            score.write_text(score.read_text(encoding="utf-8").replace("evidence/", "MCM-Result/evidence/"), encoding="utf-8")
+            result = run_verifier("T0", score, summary, write_skill_usage(directory, "T0"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_separator_only_evidence_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            score, summary = write_case(directory, "T0", ("U-01", {"evidence_paths": "; ;"}))
+            result = run_verifier("T0", score, summary, write_skill_usage(directory, "T0"))
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("缺 evidence_paths", result.stdout)
+
+    def test_missing_evidence_file_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            score, summary = write_case(directory, "T0", ("U-01", {"evidence_paths": "missing.json"}))
+            result = run_verifier("T0", score, summary, write_skill_usage(directory, "T0"))
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("EVIDENCE_MISSING", result.stdout)
+
+    def test_every_evidence_path_is_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            score, summary = write_case(directory, "T0", ("U-01", {"evidence_paths": "evidence/U-01.json;missing.json"}))
+            result = run_verifier("T0", score, summary, write_skill_usage(directory, "T0"))
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("missing.json", result.stdout)
+
+    def test_absolute_and_parent_evidence_paths_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "workspace"
+            directory.mkdir()
+            outside = Path(tmp) / "outside.json"
+            outside.write_text("{}", encoding="utf-8")
+            for path in (str(outside), "../outside.json"):
+                with self.subTest(path=path):
+                    score, summary = write_case(directory, "T0", ("U-01", {"evidence_paths": path}))
+                    result = run_verifier("T0", score, summary, write_skill_usage(directory, "T0"))
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("EVIDENCE_OUTSIDE_WORKSPACE", result.stdout)
+
+    def test_symlink_evidence_escape_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "workspace"
+            directory.mkdir()
+            outside = Path(tmp) / "outside.json"
+            outside.write_text("{}", encoding="utf-8")
+            (directory / "linked.json").symlink_to(outside)
+            score, summary = write_case(directory, "T0", ("U-01", {"evidence_paths": "linked.json"}))
+            result = run_verifier("T0", score, summary, write_skill_usage(directory, "T0"))
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("EVIDENCE_OUTSIDE_WORKSPACE", result.stdout)
+
+    def test_wildcard_stage_registration_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            score, summary = write_case(directory, "T0")
+            usage = write_skill_usage(directory, "T0")
+            usage.write_text(usage.read_text(encoding="utf-8").replace("| T0 |", "| T0,* |"), encoding="utf-8")
+            result = run_verifier("T0", score, summary, usage)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("DOC_GATE 禁止通配阶段", result.stdout)
+
+    def test_final_requires_each_r1_artifact(self) -> None:
+        self.check_final_artifacts("T0", "R1")
+
+    def test_final_requires_each_r2_artifact_when_required(self) -> None:
+        self.check_final_artifacts("T8", "R2")
+
+    def check_final_artifacts(self, stage: str, missing_review: str) -> None:
+        for kind, suffix in (("SCORE", "csv"), ("SUMMARY", "json"), ("REPORT", "md")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                score, summary = write_case(directory, stage, summary_override={"review_kind": "FINAL"})
+                final_score = score.rename(directory / f"{stage}_REVIEW_SCORE_FINAL.csv")
+                final_summary = summary.rename(directory / f"{stage}_REVIEW_SUMMARY_FINAL.json")
+                for review in ("R1", "R2"):
+                    for artifact, extension in (("SCORE", "csv"), ("SUMMARY", "json"), ("REPORT", "md")):
+                        (directory / f"{stage}_REVIEW_{artifact}_{review}.{extension}").write_text("{}", encoding="utf-8")
+                missing = directory / f"{stage}_REVIEW_{kind}_{missing_review}.{suffix}"
+                missing.unlink()
+                result = run_verifier(stage, final_score, final_summary, write_skill_usage(directory, stage))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FINAL_REVIEW_MISSING", result.stdout)
+                self.assertIn(missing.name, result.stdout)
+
+    def test_final_with_required_review_artifacts_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            score, summary = write_case(directory, "T8", summary_override={"review_kind": "FINAL"})
+            final_score = score.rename(directory / "T8_REVIEW_SCORE_FINAL.csv")
+            final_summary = summary.rename(directory / "T8_REVIEW_SUMMARY_FINAL.json")
+            for review in ("R1", "R2"):
+                for kind, extension in (("SCORE", "csv"), ("SUMMARY", "json"), ("REPORT", "md")):
+                    (directory / f"T8_REVIEW_{kind}_{review}.{extension}").write_text("{}", encoding="utf-8")
+            result = run_verifier("T8", final_score, final_summary, write_skill_usage(directory, "T8"))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     # --- 必读文档门禁：没有旁路，且拦得住伪造 ---
