@@ -1290,6 +1290,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rubric", type=Path, required=True)
     parser.add_argument("--reader", type=Path, required=True)
     parser.add_argument("--submission", type=Path, required=True)
+    parser.add_argument("--allow-text-input", action="store_true",
+                        help="仅供测试：允许非 PDF 文本输入；报告 thresholds 留痕，不构成 PDF 终检")
     parser.add_argument("--source-root", type=Path)
     parser.add_argument("--source-exclude", action="append", default=[],
                         help="不参与附录核对的源文件（glob，可多次）；用于排除排版、绘图这类非建模脚本")
@@ -1342,6 +1344,13 @@ def main() -> int:
     errors: list[dict[str, str]] = []
     expansions: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
+
+    for flag, path in (("--reader", args.reader), ("--submission", args.submission)):
+        if path.suffix.lower() != ".pdf" and not args.allow_text_input:
+            add_issue(errors, "NON_PDF_INPUT", f"{flag} 必须输入 .pdf 文件：{path}；文本夹具须显式加 --allow-text-input")
+    for flag, root in (("--support-root", args.support_root), ("--source-root", args.source_root)):
+        if root is None:
+            add_issue(warnings, "SUPPORT_CHECK_SKIPPED", f"未传 {flag}，对应支撑材料或源码核对未执行；本报告不能证明该项通过")
 
     reader_text, reader_error = read_document(args.reader)
     if reader_error:
@@ -1452,6 +1461,7 @@ def main() -> int:
         "status": status,
         "rubric_total": rubric_total,
         "target_score": args.target_score,
+        "thresholds": {"allow_text_input": args.allow_text_input},
         "reader_pages": reader_pages,
         "submission_pages": submission_pages,
         "human_state": human_state,

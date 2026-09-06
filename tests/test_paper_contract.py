@@ -194,7 +194,7 @@ class PaperContractTests(unittest.TestCase):
             ],
         )
 
-    def run_contract(self, *extra: str) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+    def run_contract(self, *extra: str, allow_text: bool = True, omit_roots: tuple[str, ...] = ()) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
         command = [
             sys.executable,
             str(SCRIPT),
@@ -206,18 +206,42 @@ class PaperContractTests(unittest.TestCase):
             str(self.reader),
             "--submission",
             str(self.submission),
-            "--source-root",
-            str(self.source),
-            "--support-root",
-            str(self.source),
             "--reader-pages",
             "18",
             "--submission-pages",
             "21",
-            *extra,
         ]
+        for root_flag in ("--source-root", "--support-root"):
+            if root_flag not in omit_roots:
+                command.extend([root_flag, str(self.source)])
+        if allow_text:
+            command.append("--allow-text-input")
+        command.extend(extra)
         result = subprocess.run(command, capture_output=True, text=True)
         return result, json.loads(result.stdout)
+
+    def test_text_inputs_are_rejected_by_default(self) -> None:
+        result, report = self.run_contract(allow_text=False)
+        self.assertEqual(result.returncode, 1, report)
+        issues = [item for item in report["errors"] if item["code"] == "NON_PDF_INPUT"]
+        self.assertEqual(len(issues), 2, report["errors"])
+        self.assertIn("--reader", issues[0]["message"])
+        self.assertIn("--submission", issues[1]["message"])
+        self.assertFalse(report["thresholds"]["allow_text_input"])
+
+    def test_omitted_support_checks_are_reported(self) -> None:
+        for root_flag in ("--source-root", "--support-root"):
+            with self.subTest(root_flag=root_flag):
+                _, report = self.run_contract(omit_roots=(root_flag,))
+                issues = [item for item in report["warnings"] if item["code"] == "SUPPORT_CHECK_SKIPPED"]
+                self.assertEqual(len(issues), 1, report["warnings"])
+                self.assertIn(root_flag, issues[0]["message"])
+
+    def test_text_fixture_opt_in_is_recorded(self) -> None:
+        result, report = self.run_contract(allow_text=True)
+        self.assertEqual(result.returncode, 0, report)
+        self.assertTrue(report["thresholds"]["allow_text_input"])
+        self.assertNotIn("NON_PDF_INPUT", {item["code"] for item in report["errors"]})
 
     def test_complete_contract_passes(self) -> None:
         result, report = self.run_contract()
