@@ -82,6 +82,22 @@ def read_lines(path: Path) -> list[str]:
         namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
         # Word 会把一个 URL 拆进多个 run；在段内拼回文本，避免样式分段绕过。
         return ["".join(node.itertext()) for node in document.iter(namespace + "p")]
+    if path.suffix.lower() == ".ipynb":
+        # Notebook 存储的是 JSON；先解码，Unicode/斜线转义不是规避扫描的通道。
+        notebook = json.loads(path.read_text(encoding="utf-8"))
+        def strings(value):
+            if isinstance(value, str):
+                yield value
+            elif isinstance(value, dict):
+                for child in value.values():
+                    yield from strings(child)
+            elif isinstance(value, list):
+                if all(isinstance(child, str) for child in value):
+                    yield "".join(value)  # source/text 可以是多行字符串列表。
+                else:
+                    for child in value:
+                        yield from strings(child)
+        return [line for value in strings(notebook) for line in value.splitlines()]
     return path.read_text(encoding="utf-8", errors="ignore").splitlines()
 
 
@@ -116,7 +132,7 @@ def main() -> int:
         relative = path.relative_to(workspace).as_posix()
         try:
             lines = read_lines(path)
-        except (OSError, zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+        except (OSError, UnicodeError, json.JSONDecodeError, zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
             errors.append(f"ARTIFACT_READ_ERROR {relative}: {exc}")
             continue
         in_log = path.name in LOG_FILES

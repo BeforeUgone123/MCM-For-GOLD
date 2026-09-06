@@ -184,11 +184,33 @@ class SearchDisciplineChecks(unittest.TestCase):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as raw:
                 tmp = Path(raw)
                 self._workspace(tmp)
-                (tmp / f"Paper-Outputs/paper/reference{suffix}").write_text(
-                    "https://GitHub.com/foo/bar", encoding="utf-8")
+                content = "https://GitHub.com/foo/bar"
+                if suffix == ".ipynb":
+                    content = json.dumps({"cells": [{"cell_type": "markdown", "source": [content]}]})
+                (tmp / f"Paper-Outputs/paper/reference{suffix}").write_text(content, encoding="utf-8")
                 proc = _run("verify_search_discipline.py", "--workspace", str(tmp))
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn("FORBIDDEN_DOMAIN_IN_ARTIFACT", proc.stdout)
+
+    def test_notebook_json_escapes_cannot_hide_domains(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self._workspace(tmp)
+            content = json.dumps({"cells": [{"cell_type": "markdown", "source": ["https://GitHub.com/x"]}]})
+            content = content.replace("GitHub.com", "GitHub" + chr(92) + "u002ecom")
+            (tmp / "Paper-Outputs/paper/escaped.ipynb").write_text(content)
+            proc = _run("verify_search_discipline.py", "--workspace", str(tmp))
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("FORBIDDEN_DOMAIN_IN_ARTIFACT", proc.stdout)
+
+    def test_invalid_notebook_is_reported_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self._workspace(tmp)
+            (tmp / "Paper-Outputs/paper/broken.ipynb").write_text("{broken")
+            proc = _run("verify_search_discipline.py", "--workspace", str(tmp))
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("ARTIFACT_READ_ERROR", proc.stdout)
 
     def test_docx_domain_split_across_runs_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
