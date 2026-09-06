@@ -342,6 +342,34 @@ class EvidenceMapSeeding(unittest.TestCase):
                 self.assertEqual(row["sha256"], actual, row["actual_location"])
                 self.assertEqual(row["status"], "PENDING")
 
+    def test_second_write_without_merge_preserves_human_data_and_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self._workspace(tmp)
+            initial = _run("seed_evidence_map.py", "--workspace", str(tmp), "--write")
+            self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+            target = tmp / "Intermediate-Outputs/SOURCE_DATA_MAP.csv"
+            filled = target.read_text(encoding="utf-8").replace(
+                "DS-F-001,figure_source,,", "DS-F-001,figure_source,C-007,").replace(
+                ",PENDING,", ",VERIFIED,")
+            target.write_text(filled, encoding="utf-8")
+            original_bytes = target.read_bytes()
+            proc = _run("seed_evidence_map.py", "--workspace", str(tmp), "--write")
+            self.assertEqual(target.read_bytes(), original_bytes, proc.stdout + proc.stderr)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("--merge", proc.stdout)
+
+    def test_preview_of_existing_map_is_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self._workspace(tmp)
+            _run("seed_evidence_map.py", "--workspace", str(tmp), "--write")
+            target = tmp / "Intermediate-Outputs/SOURCE_DATA_MAP.csv"
+            original_bytes = target.read_bytes()
+            proc = _run("seed_evidence_map.py", "--workspace", str(tmp))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(target.read_bytes(), original_bytes)
+
     def test_merge_keeps_human_filled_columns(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
@@ -349,12 +377,14 @@ class EvidenceMapSeeding(unittest.TestCase):
             _run("seed_evidence_map.py", "--workspace", str(tmp), "--write")
             target = tmp / "Intermediate-Outputs/SOURCE_DATA_MAP.csv"
             text = target.read_text(encoding="utf-8").replace(
-                "DS-F-001,figure_source,,", "DS-F-001,figure_source,C-007,")
+                "DS-F-001,figure_source,,", "DS-F-001,figure_source,C-007,").replace(
+                ",PENDING,", ",VERIFIED,")
             target.write_text(text, encoding="utf-8")
             (tmp / "Data-Figures/F-002.csv").write_text("a\n1\n", encoding="utf-8")
             _run("seed_evidence_map.py", "--workspace", str(tmp),
                  "--write", "--merge")
             self.assertIn("C-007", target.read_text(encoding="utf-8"))
+            self.assertIn(",VERIFIED,", target.read_text(encoding="utf-8"))
             self.assertIn("F-002.csv", target.read_text(encoding="utf-8"))
 
 

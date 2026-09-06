@@ -151,12 +151,16 @@ def main() -> int:
         print(f"WORKSPACE_NOT_FOUND {workspace}")
         return 2
 
+    target = workspace / "Intermediate-Outputs" / "SOURCE_DATA_MAP.csv"
+    if args.write and not args.merge and (target.exists() or target.is_symlink()):
+        print(f"TARGET_EXISTS 拒绝覆盖已有 {target}；请加 --merge 保留人工填写内容。")
+        return 2
+
     rows = collect(workspace)
     if not rows:
         print("没扫到可登记的数据文件（官方附件、图源表、结果文件、处理数据均为空）")
         return 1
 
-    target = workspace / "Intermediate-Outputs" / "SOURCE_DATA_MAP.csv"
     kept: list[dict[str, str]] = []
     if args.merge and target.is_file():
         with target.open(encoding="utf-8", newline="") as handle:
