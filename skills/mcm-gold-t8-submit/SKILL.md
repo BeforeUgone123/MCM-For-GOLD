@@ -28,7 +28,7 @@ description: 数学建模竞赛 T8 终检与提交专家。用于冻结内容后
     - `AI 工具使用详情.pdf`（使用过 AI 时，文件名须完全一致）。
     **一律复制、不移动、不就地编辑**：权威副本留在 `Data-Scripts/` 与 `Paper-Outputs/results/`，步骤 2 的 `--code-src`/`--artifact-src` 正是逐文件比对两边哈希，源目录被当成工作副本改动就会把 `CODE_DRIFT` 变成常态噪音。复制时不要带 `.venv`、`__pycache__`、LaTeX 中间件（`build_deliverables.py` 会过滤常见噪声，但过滤不是许可）。
     **这一步此前在 T0–T7 全部执行步骤里没有主人**，于是每题都走到步骤 2 才发现目录不存在，只能在截止前的高压时段临时手工凑——与 2025A「漏交源文件」是同一个高发环节，检查端早就修了，装配端一直空着。
-2. **先建交付物分层再终检**：运行 [`../mcm-gold/templates/build_deliverables.py`](../mcm-gold/templates/build_deliverables.py) 生成 `deliverables/{submission,staging/support,print,archive}`，保存清单到 `MCM-Result/Review-Results/T8_DELIVERABLES.json`。**不得跳过这一步直接终检**——契约的 `--support-root`/`--source-root` 指向 staging 路径，路径不存在时逐文件列表核对与源码嵌入核对**整组静默跳过**，报告只剩一条 `MISSING_SUPPORT_ROOT`，极易被读成「支撑包已通过终检」。2025A 演练正是如此漏掉了一个论文完全没提到的源文件和四份未嵌入附录的代码。
+2. **先建交付物分层再终检**：运行 [`../mcm-gold/templates/build_deliverables.py`](../mcm-gold/templates/build_deliverables.py) 生成 `deliverables/{submission,staging/support,print,archive}`，保存清单到 `MCM-Result/Review-Results/T8_DELIVERABLES.json`。**不得跳过这一步直接终检**——契约的 `--support-root` 指向 staging/support，`--source-root` 指向权威 `Data-Scripts/`，路径不存在时逐文件列表核对与源码嵌入核对**整组静默跳过**，报告只剩一条 `MISSING_SUPPORT_ROOT`，极易被读成「支撑包已通过终检」。2025A 演练正是如此漏掉了一个论文完全没提到的源文件和四份未嵌入附录的代码。
 
 3. 对冻结后的阅读版、提交版、覆盖账本、七维 rubric 和实际支撑/源程序目录重新运行 [`../mcm-gold/templates/verify_paper_contract.py`](../mcm-gold/templates/verify_paper_contract.py)，保存到 `MCM-Result/Review-Results/T8_PAPER_CONTRACT.json`。缺提交版、共享正文漂移、文件列表不实、代码未嵌入、覆盖缺项或 rubric 未达目标均阻断打包；T8 不得覆盖 T7 状态。
 4. 按规则执行机器检查并保存原始输出：页数、文件大小、页码、纸张、字体嵌入、损坏、正文匿名词、PDF 属性、Office 属性、代码路径用户名、图片 EXIF、压缩包层级和非法文件。
