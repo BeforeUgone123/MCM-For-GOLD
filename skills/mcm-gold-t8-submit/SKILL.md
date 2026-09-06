@@ -23,7 +23,7 @@ description: 数学建模竞赛 T8 终检与提交专家。用于冻结内容后
     - `requirements.txt`：锁定版本的依赖清单；
     - `run_all.py`：从 `Data-Scripts/` 复制的复现入口；
     - `src/`：论文附录逐一列出的全部源程序，从 `Data-Scripts/` 复制，一份不缺（缺源程序是取消资格红线第一条）；
-    - `data/`：自主查阅使用的数据资料，**赛题提供的原始数据除外**（格式规范第十三条）；
+    - `data/`：自主查阅使用的数据资料，**赛题提供的原始数据除外**（格式规范第十一条）；
     - `figures/`、`intermediate/`：较大篇幅的中间结果图表；
     - `AI 工具使用详情.pdf`（使用过 AI 时，文件名须完全一致）。
     **一律复制、不移动、不就地编辑**：权威副本留在 `Data-Scripts/` 与 `Paper-Outputs/results/`，步骤 2 的 `--code-src`/`--artifact-src` 正是逐文件比对两边哈希，源目录被当成工作副本改动就会把 `CODE_DRIFT` 变成常态噪音。复制时不要带 `.venv`、`__pycache__`、LaTeX 中间件（`build_deliverables.py` 会过滤常见噪声，但过滤不是许可）。
