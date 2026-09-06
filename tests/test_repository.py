@@ -30,6 +30,17 @@ class LiteratureLibraryTests(unittest.TestCase):
 
 
 class RepositoryIntegrityTests(unittest.TestCase):
+    def test_stage_reading_lists_cover_required_docs(self) -> None:
+        sys.path.insert(0, str(ROOT / "skills/mcm-gold/templates"))
+        from verify_stage_review import REQUIRED_DOCS, DOC_GATE_UNIVERSAL
+        for stage, required in REQUIRED_DOCS.items():
+            with self.subTest(stage=stage):
+                skill = next((ROOT / "skills").glob(f"mcm-gold-{stage.lower()}-*/SKILL.md"))
+                linked = set(re.findall(r"\(\.\./mcm-gold/references/([^/)]+\.md)\)",
+                                        skill.read_text(encoding="utf-8")))
+                missing = set(required + DOC_GATE_UNIVERSAL) - linked
+                self.assertFalse(missing, f"{stage} missing: {sorted(missing)}")
+
     def test_group_validator_passes(self) -> None:
         result = subprocess.run(
             [sys.executable, str(ROOT / "tooling/validate_skill_group.py")],
