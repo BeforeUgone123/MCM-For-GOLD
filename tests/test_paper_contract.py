@@ -596,8 +596,7 @@ class PaperContractTests(unittest.TestCase):
         self.assertIn("REFERENCE_FLOOR", codes)
 
 
-if __name__ == "__main__":
-    unittest.main()
+
 
 
 class PaginationTests(unittest.TestCase):
@@ -651,3 +650,6 @@ class PaginationTests(unittest.TestCase):
         self.assertIn("PAGINATION_NOT_DETECTED", {item["code"] for item in warnings})
         self.assertEqual(errors, [])
 
+
+if __name__ == "__main__":
+    unittest.main()

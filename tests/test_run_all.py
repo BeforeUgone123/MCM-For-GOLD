@@ -1,3 +1,5 @@
+import contextlib
+import io
 import importlib.util
 import json
 import subprocess
@@ -110,7 +112,7 @@ class RunAllConcurrencyTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("run_all_for_confirm", RUN_ALL)
         run_all = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(run_all)
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             run_all.STATE_DIR = Path(tmp) / "workspace"
             run_all.log_result("R-001", "结果", 1, "test", 20260910)
             computed_at = run_all._records()[-1]["computed_at"]
