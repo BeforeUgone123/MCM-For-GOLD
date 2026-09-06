@@ -161,21 +161,23 @@ def main() -> int:
     warnings: list[str] = []
     per_file: dict[str, dict] = {}
 
-    befores = sorted(args.before.glob(args.pattern))
+    befores = sorted(path for path in args.before.rglob(args.pattern) if path.is_file())
     if not befores:
         print(f"FAIL_CONTRACT 修订前目录没有匹配 {args.pattern} 的文件：{args.before}")
         return 2
 
     for path in befores:
-        target = args.after / path.name
-        if not target.exists():
-            errors.append(f"REVISION_FILE_MISSING 修订后缺少 {path.name}")
+        relative = path.relative_to(args.before)
+        relative_name = relative.as_posix()
+        target = args.after / relative
+        if not target.is_file():
+            errors.append(f"REVISION_FILE_MISSING 修订后缺少 {relative_name}")
             continue
         result = compare_file(path.read_text(encoding="utf-8"),
                               target.read_text(encoding="utf-8"))
-        per_file[path.name] = result
+        per_file[relative_name] = result
         for finding in result["findings"]:
-            line = f"{finding['code']} {path.name} {finding['detail']}"
+            line = f"{finding['code']} {relative_name} {finding['detail']}"
             (errors if finding["level"] == "error" else warnings).append(line)
 
     status = "FAIL_CONTRACT" if errors else ("NEEDS_HUMAN" if warnings else "PASS")

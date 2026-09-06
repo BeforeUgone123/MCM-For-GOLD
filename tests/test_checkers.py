@@ -409,6 +409,42 @@ class ProseRevisionChecks(unittest.TestCase):
             proc = self._run_pair(tmp, self.ORIGINAL)
             self.assertEqual(proc.returncode, 0, proc.stdout)
 
+    def test_nested_number_drift_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            before, after = self._pair(tmp, self.ORIGINAL)
+            for directory in (before, after):
+                (directory / "sections").mkdir()
+            (before / "sections/sec.tex").write_text(self.ORIGINAL, encoding="utf-8")
+            (after / "sections/sec.tex").write_text(self.ORIGINAL.replace("6.9", "7.0"), encoding="utf-8")
+            report = tmp / "review.json"
+            proc = _run("verify_prose_revision.py", "--before", str(before), "--after", str(after), "--out", str(report))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("NUMBER_DRIFT sections/sec.tex", proc.stdout)
+            self.assertEqual(set(json.loads(report.read_text())["files"]), {"sec.tex", "sections/sec.tex"})
+
+    def test_missing_nested_revision_file_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            before, after = self._pair(tmp, self.ORIGINAL)
+            (before / "sections").mkdir()
+            (before / "sections/body.tex").write_text(self.ORIGINAL, encoding="utf-8")
+            proc = _run("verify_prose_revision.py", "--before", str(before), "--after", str(after))
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("REVISION_FILE_MISSING", proc.stdout)
+            self.assertIn("sections/body.tex", proc.stdout)
+
+    def test_nested_only_identical_revision_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            before, after = self._pair(tmp, self.ORIGINAL)
+            for directory in (before, after):
+                (directory / "sections").mkdir()
+                (directory / "sec.tex").rename(directory / "sections/body.tex")
+            proc = _run("verify_prose_revision.py", "--before", str(before), "--after", str(after))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("比对 1 个文件：PASS", proc.stdout)
+
     def test_range_dash_turned_into_colon(self) -> None:
         """15--198 m（15 到 198 米）被改成 15:198（读作 15 比 198）。
 

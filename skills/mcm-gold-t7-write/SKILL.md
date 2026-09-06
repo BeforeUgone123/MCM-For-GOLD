@@ -30,7 +30,7 @@ description: 数学建模竞赛 T7 论文与图表专家。内置 Nature SourceM
 
     ```bash
     snap="MCM-Result/Intermediate-Outputs/prose-revision/before-$(date +%Y%m%d-%H%M%S)"
-    mkdir -p "$snap" && cp MCM-Result/Paper-Outputs/paper/*.tex "$snap"/
+    mkdir -p "$snap" && cp -R MCM-Result/Paper-Outputs/paper/. "$snap"/
     ```
 
     时间戳用 `date` 取，不手写。Word 路线先把正文导成纯文本（`officecli view text`）存进快照目录，比对时传 `--pattern '*.txt'`；脚本按同名文件配对，快照里的文件名必须与润色后的一致。每轮润色各留一份快照，不要覆盖上一轮——多轮改写时只留最后一份，等于只查了最后一轮。
