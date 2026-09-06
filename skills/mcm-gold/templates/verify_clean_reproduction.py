@@ -20,7 +20,7 @@
         --output MCM-Result/Review-Results/T8_CLEAN_REPRO.json
 
     # 只验结构与写入边界，不跑长时间求解（先用它快速排错，再跑完整版）
-    python3 verify_clean_reproduction.py --support-zip ... --structure-only
+    python3 verify_clean_reproduction.py --support-zip ... --expect-problems 5 --structure-only
 """
 
 from __future__ import annotations
@@ -61,8 +61,8 @@ def main() -> int:
                         help="论文实际问数；不传 run_all 只校验入口编号连续，防不住整体少一问")
     parser.add_argument("--expect-value", action="append", default=[],
                         help="必须出现在复现输出中的关键数值，可重复；取自论文/RESULTS.md")
-    parser.add_argument("--requirements", default="requirements-lock.txt")
-    parser.add_argument("--seed", type=int, default=20250904)
+    parser.add_argument("--requirements", default="requirements.txt", help="依赖文件（默认：%(default)s）")
+    parser.add_argument("--seed", type=int, default=20260910, help="随机种子（默认：%(default)s）")
     parser.add_argument("--state-dir", default="intermediate")
     parser.add_argument("--timeout", type=int, default=3600, help="复现步骤超时秒数")
     parser.add_argument("--structure-only", action="store_true",

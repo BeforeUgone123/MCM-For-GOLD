@@ -99,7 +99,7 @@ unzip -q MCM-Result/Paper-Outputs/deliverables/submission/support.zip -d "$repro
 venv_dir="$repro_dir/venv"
 python3 -m venv "$venv_dir"
 "$venv_dir/bin/python" -m pip install -r "$repro_dir/support/requirements.txt"
-(cd "$repro_dir/support" && "$venv_dir/bin/python" run_all.py --all --seed 20260910 --state-dir "$repro_dir/state")
+(cd "$repro_dir/support" && "$venv_dir/bin/python" run_all.py --all --expect-problems <N> --seed 20260910 --state-dir "$repro_dir/state")
 # 逐项核对关键输出；再在主工作区用 run_all.py --confirm R-xxx --evidence <核对依据> --state-dir <主state_dir> 回填
 ```
 
