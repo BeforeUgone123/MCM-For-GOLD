@@ -61,7 +61,6 @@ RULES_REQUIRED = [
     "参考文献之前",
     "本参赛队在竞赛过程中未使用任何 AI 工具。",
     "本参赛队在竞赛过程中使用了 AI 工具，主要用于",
-    "AI 工具使用详情.pdf",
     "核心建模与分析由参赛队主导",
     "逐项人工审查与核实",
     # 格式规范原文中三条"可能被取消评奖资格"的红线，以及赛区可另提要求的授权条款。
@@ -89,7 +88,7 @@ RULES_FORBIDDEN = [
 STAGE_RULE_LINKS = {
     "mcm-gold-t0-prepare": ["URL_ONLY", "赛区"],
     "mcm-gold-t2-formalize": ["检索纪律", "强制域名白名单", "literature-library.md"],
-    "mcm-gold-t5-solve": ["非平凡性", "支撑域", "阈值"],
+    "mcm-gold-t5-solve": ["意外退化", "支撑域", "阈值"],
     "mcm-gold-t7-write": ["支撑域", "literature-library.md"],
     "mcm-gold-t8-submit": ["取消资格红线", "赛区"],
 }
@@ -111,7 +110,7 @@ DOI_RE = re.compile(r"^10\.\d{4,9}/[-._;()/:A-Z0-9]+$", re.IGNORECASE)
 # 反而产出"已严格验收"的假象。故要求四条同时存在。
 ACCEPTANCE_LAYER_REQUIRED = [
     "方案验收层",
-    "性能 + 非平凡性 + 支撑域",
+    "性能 + 意外退化检查 + 适用域",
     "解读由数值生成",
     "非平凡性",
     "支撑域",
@@ -165,6 +164,18 @@ OUTPUT_DIRECTORIES = [
     "Intermediate-Outputs",
     "Review-Results",
 ]
+# F01：AI 详情文件名以统一规则配置为唯一来源（官网现行 HTML 第 4 条，AI 后无空格）。
+# 校验器不再自带名称字面量，只核对配置本身与各处文档是否同配置逐字符一致。
+RULES_CONFIG_JSON = SKILLS_ROOT / "mcm-gold" / "templates" / "rules-cumcm-2026.json"
+AI_DETAIL_NAME_DOCS = [
+    "skills/mcm-gold/references/rules-2026.md",
+    "skills/mcm-gold/references/adversarial-gates.md",
+    "skills/mcm-gold/references/human-ai-charter.md",
+    "skills/mcm-gold/templates/paper-templates.md",
+    "skills/mcm-gold/templates/workspace-templates.md",
+    "skills/mcm-gold-t7-write/SKILL.md",
+    "skills/mcm-gold-t8-submit/SKILL.md",
+]
 
 
 def frontmatter(text: str) -> dict[str, str]:
@@ -212,6 +223,37 @@ def validate() -> list[str]:
             errors.append(f"rules-2026.md contains stale policy text: {phrase}")
     if "cumcm_ai_2026_trial" not in coordinator:
         errors.append("coordinator does not select the 2026 trial AI policy")
+
+    # F01：AI 详情准确文件名 = 统一规则配置的 disclosure.ai_detail_file（唯一来源）。
+    ai_detail_name = ""
+    if not RULES_CONFIG_JSON.is_file():
+        errors.append(f"missing unified rules config: {RULES_CONFIG_JSON.relative_to(REPO_ROOT)}")
+    else:
+        try:
+            rules_config = json.loads(RULES_CONFIG_JSON.read_text(encoding="utf-8"))
+            ai_detail_name = rules_config["disclosure"]["ai_detail_file"]
+        except (json.JSONDecodeError, KeyError) as exc:
+            errors.append(f"rules-cumcm-2026.json 缺 disclosure.ai_detail_file 或非法: {exc}")
+    if ai_detail_name:
+        if ai_detail_name != "".join(ai_detail_name.split()):
+            errors.append(f"AI 详情文件名含空白字符，与官网第 4 条不符: {ai_detail_name!r}")
+        if ai_detail_name not in rules:
+            errors.append(f"rules-2026.md 未使用配置指定的 AI 详情文件名: {ai_detail_name}")
+        for relative in AI_DETAIL_NAME_DOCS:
+            path = REPO_ROOT / relative
+            if not path.is_file():
+                errors.append(f"AI 详情名称核对目标缺失: {relative}")
+                continue
+            surface = path.read_text(encoding="utf-8")
+            if ai_detail_name not in surface:
+                errors.append(f"{relative} 未使用准确 AI 详情文件名: {ai_detail_name}")
+            # 允许以「」形式引用错名来登记官网 HTML 与 PDF 快照的空格差异；
+            # 除此之外出现带空格旧名（尤其反引号代码位）一律判 F01 回归。
+            usage_surface = surface.replace("「AI 工具使用详情.pdf」", "")
+            if "AI 工具使用详情.pdf" in usage_surface:
+                errors.append(f"{relative} 仍含带空格的旧 AI 详情文件名（F01 回归）")
+    if "AI 工具使用详情.pdf" in rules.replace("「AI 工具使用详情.pdf」", ""):
+        errors.append("rules-2026.md 仍含带空格的旧 AI 详情文件名（F01 回归）")
 
     output_layout_path = SKILLS_ROOT / "mcm-gold" / "references" / "output-layout.md"
     output_initializer = SKILLS_ROOT / "mcm-gold" / "templates" / "init_result_workspace.py"

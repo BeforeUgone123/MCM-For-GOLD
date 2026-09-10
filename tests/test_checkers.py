@@ -526,5 +526,405 @@ class ProseRevisionChecks(unittest.TestCase):
             self.assertIn("NUMBER_DRIFT", proc.stdout)
 
 
+class RulesConfigChecks(unittest.TestCase):
+    """统一生效规则配置：单一来源、深合并覆写、可哈希、命令实际可用。"""
+
+    def _module(self):
+        return _load(TEMPLATES / "rules_config.py", "_rules_config")
+
+    def test_default_rules_are_cumcm_compatible(self) -> None:
+        module = self._module()
+        rules = module.load_rules()
+        self.assertEqual(rules["paper"]["max_body_pages"], 30)
+        # F01：准确文件名，AI 后无空格（官网现行 HTML 第 4 条，2026-09-10 重核）
+        self.assertEqual(rules["disclosure"]["ai_detail_file"], "AI工具使用详情.pdf")
+        # 未声明的默认必须是 null，不是 false——「未知」不得静默当「未使用」
+        self.assertIsNone(rules["disclosure"]["ai_used"])
+        slots = {entry["slot"]: entry for entry in rules["attachment_slots"]}
+        self.assertEqual(set(slots), {"paper", "support"})
+        self.assertEqual(slots["paper"]["path"], "submission/paper.pdf")
+        self.assertEqual(slots["support"]["path"], "submission/support.zip")
+        # 大小上限的唯一权威是槽位 max_bytes（各 ≤20 MB）
+        self.assertEqual(slots["paper"]["max_bytes"], 20 * 1024 * 1024)
+        self.assertEqual(slots["support"]["max_bytes"], 20 * 1024 * 1024)
+
+    def test_override_deep_merges_and_changes_sha(self) -> None:
+        module = self._module()
+        with tempfile.TemporaryDirectory() as raw:
+            override = Path(raw) / "region.json"
+            override.write_text(json.dumps({"paper": {"max_body_pages": 25}}),
+                                encoding="utf-8")
+            merged = module.load_rules(override)
+            self.assertEqual(merged["paper"]["max_body_pages"], 25)
+            # 深合并：未覆写的键保留默认值
+            self.assertEqual(merged["disclosure"]["ai_detail_file"], "AI工具使用详情.pdf")
+            self.assertNotEqual(module.rules_sha256(merged),
+                                module.rules_sha256(module.load_rules()))
+
+    def test_missing_override_file_fails_loudly(self) -> None:
+        module = self._module()
+        with self.assertRaises(ValueError):
+            module.load_rules(Path("/nonexistent/rules.json"))
+
+    def _load_with_override(self, override: dict) -> object:
+        module = _load(TEMPLATES / "rules_config.py", "_rules_config_ov")
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "bad.json"
+            path.write_text(json.dumps(override), encoding="utf-8")
+            return module.load_rules(path)
+
+    def test_invalid_configs_are_rejected_not_traced(self) -> None:
+        bad_cases = {
+            "重复槽位": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 100},
+                {"slot": "paper", "path": "submission/other.pdf", "max_bytes": 100},
+            ]},
+            "越界路径": {"attachment_slots": [
+                {"slot": "paper", "path": "../escape.pdf", "max_bytes": 100},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": 100},
+            ]},
+            "绝对路径": {"attachment_slots": [
+                {"slot": "paper", "path": "/etc/passwd", "max_bytes": 100},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": 100},
+            ]},
+            "非正大小": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 0},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": -5},
+            ]},
+            "布尔不是大小": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": True},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": 100},
+            ]},
+            "详情名含空格": {"disclosure": {"ai_detail_file": "AI 工具使用详情.pdf"}},
+            "详情名带路径": {"disclosure": {"ai_detail_file": "docs/AI工具使用详情.pdf"}},
+            "ai_used 非布尔": {"disclosure": {"ai_used": "yes"}},
+            "页数非正": {"paper": {"max_body_pages": 0}},
+            "目标路径重复": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/same.pdf", "max_bytes": 100},
+                {"slot": "support", "path": "submission/same.pdf", "max_bytes": 100},
+            ]},
+            "父子路径冲突": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 100},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": 100},
+                {"slot": "extra", "path": "submission", "max_bytes": 100},
+            ]},
+            "缺必需槽位": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 100},
+            ]},
+            "规则源越界": {"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 100,
+                 "source": "../outside.pdf"},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": 100},
+            ]},
+        }
+        for label, override in bad_cases.items():
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError, msg=f"{label} 应被 load_rules 拒绝"):
+                    self._load_with_override(override)
+
+    def test_cli_prints_effective_config_and_field(self) -> None:
+        proc = _run("rules_config.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["contest"], "CUMCM 2026")
+        self.assertTrue(report["rules_sha256"])
+        field = _run("rules_config.py", "--field", "disclosure.ai_detail_file")
+        self.assertEqual(field.returncode, 0, field.stderr)
+        self.assertEqual(field.stdout.strip(), "AI工具使用详情.pdf")
+
+
+class AiDetailPackagingChecks(unittest.TestCase):
+    """F01：显式 ai_used 时核对准确文件名与 ZIP 内可读 PDF；错名/缺失明确报警。"""
+
+    REAL_PDF = ROOT / "sources/official/2026/cumcm-ai-tool-policy-2026.pdf"
+
+    def _workspace(self, root: Path, detail_name: str | None,
+                   detail_bytes: bytes = b"") -> tuple[Path, Path]:
+        support = root / "_support_src"
+        support.mkdir(parents=True)
+        (support / "README.md").write_text("复现说明\n", encoding="utf-8")
+        if detail_name is not None:
+            (support / detail_name).write_bytes(detail_bytes)
+        paper = root / "paper.pdf"
+        paper.write_bytes(b"%PDF-1.4\n")
+        return support, paper
+
+    def _build(self, root: Path, *extra: str) -> tuple[int, dict]:
+        support, paper = self._workspace_files(root)
+        proc = _run("build_deliverables.py", "--workspace", str(root),
+                    "--support-src", str(support), "--submission-pdf", str(paper),
+                    *extra)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def _workspace_files(self, root: Path) -> tuple[Path, Path]:
+        return root / "_support_src", root / "paper.pdf"
+
+    def test_exact_name_and_readable_pdf_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, "AI工具使用详情.pdf", self.REAL_PDF.read_bytes())
+            code, report = self._build(root, "--ai-used")
+            self.assertEqual(code, 0, report["errors"])
+            self.assertEqual(report["ai_check"]["status"], "OK")
+            self.assertTrue(report["rules_sha256"])
+            with zipfile.ZipFile(root / "Paper-Outputs/deliverables/submission/support.zip") as archive:
+                self.assertIn("AI工具使用详情.pdf", archive.namelist())
+                self.assertNotIn("AI 工具使用详情.pdf", archive.namelist())
+
+    def test_spaced_name_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, "AI 工具使用详情.pdf", self.REAL_PDF.read_bytes())
+            code, report = self._build(root, "--ai-used")
+            self.assertEqual(code, 1)
+            self.assertIn("AI_DETAIL_NAME_WRONG", " ".join(report["errors"]))
+
+    def test_missing_detail_when_declared_used_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            code, report = self._build(root, "--ai-used")
+            self.assertEqual(code, 1)
+            self.assertIn("AI_DETAIL_MISSING", " ".join(report["errors"]))
+
+    def test_unreadable_pdf_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, "AI工具使用详情.pdf", b"not a pdf at all")
+            code, report = self._build(root, "--ai-used")
+            self.assertEqual(code, 1)
+            self.assertIn("AI_DETAIL_UNREADABLE", " ".join(report["errors"]))
+
+    def test_detail_present_but_declared_unused_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, "AI工具使用详情.pdf", self.REAL_PDF.read_bytes())
+            code, report = self._build(root, "--no-ai-used")
+            self.assertEqual(code, 1)
+            self.assertIn("AI_DETAIL_PRESENT_BUT_DECLARED_UNUSED",
+                          " ".join(report["errors"]))
+
+    def test_undeclared_is_an_error_not_silent_unused(self) -> None:
+        """缺省 ai_used=null：未声明一律失败，最终提交必须显式解决。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            code, report = self._build(root)
+            self.assertEqual(code, 1)
+            self.assertIn("AI_USAGE_UNDECLARED", " ".join(report["errors"]))
+            self.assertEqual(report["ai_check"]["status"], "UNDECLARED")
+
+    def test_detail_present_but_undeclared_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, "AI工具使用详情.pdf", self.REAL_PDF.read_bytes())
+            code, report = self._build(root)
+            self.assertEqual(code, 1)
+            self.assertIn("AI_DETAIL_PRESENT_BUT_UNDECLARED", " ".join(report["errors"]))
+
+    def test_cli_declaration_enters_effective_rules_hash(self) -> None:
+        """CLI --ai-used/--no-ai-used 合入生效配置：同一份工作区两种声明哈希不同。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            _, unused = self._build(root, "--no-ai-used")
+            _, used = self._build(root, "--ai-used")  # 缺详情文件会 FAIL，但报告照常落哈希
+            self.assertNotEqual(unused["rules_sha256"], used["rules_sha256"])
+            self.assertEqual(unused["ai_check"]["declared_ai_used"], False)
+            self.assertEqual(used["ai_check"]["declared_ai_used"], True)
+
+    def test_slot_size_override_actually_takes_effect(self) -> None:
+        """大小上限的唯一权威是槽位 max_bytes；自定义覆写必须实际生效。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            override = root / "tiny.json"
+            override.write_text(json.dumps({"attachment_slots": [
+                {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 10, "kind": "pdf"},
+                {"slot": "support", "path": "submission/support.zip", "max_bytes": 10, "kind": "zip"},
+            ]}), encoding="utf-8")
+            code, report = self._build(root, "--rules", str(override), "--no-ai-used")
+            self.assertEqual(code, 1)
+            self.assertIn("SIZE_LIMIT_EXCEEDED", " ".join(report["errors"]))
+
+    def test_report_keys_slots_by_real_path(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            code, report = self._build(root, "--no-ai-used")
+            self.assertEqual(code, 0, report["errors"])
+            self.assertIn("submission/paper.pdf", report["attachment_slots"])
+            self.assertIn("submission/support.zip", report["attachment_slots"])
+            self.assertNotIn("paper.pdf", report["attachment_slots"])
+
+    def test_rules_file_can_declare_ai_used(self) -> None:
+        """生效规则配置驱动披露核验：覆写 ai_used=true 后缺详情文件即失败。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            override = root / "region.json"
+            override.write_text(json.dumps({"disclosure": {"ai_used": True}}),
+                                encoding="utf-8")
+            code, report = self._build(root, "--rules", str(override))
+            self.assertEqual(code, 1)
+            self.assertIn("AI_DETAIL_MISSING", " ".join(report["errors"]))
+
+    def test_cli_declaration_overrides_rules_file(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root, None)
+            override = root / "region.json"
+            override.write_text(json.dumps({"disclosure": {"ai_used": True}}),
+                                encoding="utf-8")
+            code, report = self._build(root, "--rules", str(override), "--no-ai-used")
+            self.assertEqual(code, 0, report["errors"])
+            self.assertEqual(report["ai_check"]["status"], "NOT_REQUIRED")
+
+
+class SlotAssemblyChecks(unittest.TestCase):
+    """独立附件槽位必须实际装配：source 入口、冲突与缺失 FAIL、symlink 不得逃逸交付根。"""
+
+    def _workspace(self, root: Path) -> tuple[Path, Path]:
+        support = root / "_support_src"
+        support.mkdir(parents=True)
+        (support / "README.md").write_text("复现说明\n", encoding="utf-8")
+        paper = root / "paper.pdf"
+        paper.write_bytes(b"%PDF-1.4\nassembly fixture\n")
+        return support, paper
+
+    def _build(self, root: Path, *extra: str) -> tuple[int, dict]:
+        support, _ = self._workspace_files(root)
+        proc = _run("build_deliverables.py", "--workspace", str(root),
+                    "--support-src", str(support), "--no-ai-used", *extra)
+        return proc.returncode, json.loads(proc.stdout)
+
+    def _workspace_files(self, root: Path) -> tuple[Path, Path]:
+        return root / "_support_src", root / "paper.pdf"
+
+    def test_slot_cli_assembles_paper_from_source(self) -> None:
+        """--slot paper=源 应实际复制进槽位目标，报告记真实来源与哈希。"""
+        import hashlib
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            code, report = self._build(root, "--slot", f"paper={paper}")
+            self.assertEqual(code, 0, report["errors"])
+            target = root / "Paper-Outputs/deliverables/submission/paper.pdf"
+            self.assertEqual(target.read_bytes(), paper.read_bytes())
+            info = report["attachment_slots"]["submission/paper.pdf"]
+            self.assertEqual(info["assembled_from"], str(paper))
+            self.assertEqual(info["sha256"], hashlib.sha256(paper.read_bytes()).hexdigest())
+
+    def test_unknown_slot_role_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            code, report = self._build(root, "--slot", f"bogus={paper}")
+            self.assertEqual(code, 1)
+            self.assertIn("UNKNOWN_SLOT_ROLE", " ".join(report["errors"]))
+
+    def test_slot_spec_without_role_path_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root)
+            code, report = self._build(root, "--slot", "paper")
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SPEC_INVALID", " ".join(report["errors"]))
+
+    def test_slot_source_missing_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root)
+            code, report = self._build(root, "--slot", f"paper={root / 'absent.pdf'}")
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SOURCE_MISSING", " ".join(report["errors"]))
+
+    def test_paper_without_any_source_fails(self) -> None:
+        """缺传装配源不得静默通过：不能要求人预放交付目录。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root)
+            code, report = self._build(root)
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SOURCE_MISSING", " ".join(report["errors"]))
+
+    def test_conflicting_paper_sources_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            code, report = self._build(root, "--submission-pdf", str(paper),
+                                       "--slot", f"paper={paper}")
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SOURCE_CONFLICT", " ".join(report["errors"]))
+
+    def test_duplicate_slot_override_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            code, report = self._build(root, "--slot", f"paper={paper}",
+                                       "--slot", f"paper={paper}")
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SOURCE_CONFLICT", " ".join(report["errors"]))
+
+    def test_support_rejects_external_source(self) -> None:
+        """support 槽位由脚本从 staging 生成，外部成品会绕开一致性链。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            code, report = self._build(root, "--slot", f"paper={paper}",
+                                       "--slot", f"support={root / 'x.zip'}")
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SOURCE_CONFLICT", " ".join(report["errors"]))
+            self.assertIn("support", " ".join(report["errors"]))
+
+    def _rules_with_paper_source(self, root: Path, source: str) -> Path:
+        override = root / "region.json"
+        override.write_text(json.dumps({"attachment_slots": [
+            {"slot": "paper", "path": "submission/paper.pdf", "max_bytes": 20971520,
+             "kind": "pdf", "source": source},
+            {"slot": "support", "path": "submission/support.zip", "max_bytes": 20971520,
+             "kind": "zip"},
+        ]}), encoding="utf-8")
+        return override
+
+    def test_rules_source_assembles_paper(self) -> None:
+        """规则槽位 source（相对 --workspace）同样实际装配。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            rules = self._rules_with_paper_source(root, "paper.pdf")
+            code, report = self._build(root, "--rules", str(rules))
+            self.assertEqual(code, 0, report["errors"])
+            target = root / "Paper-Outputs/deliverables/submission/paper.pdf"
+            self.assertEqual(target.read_bytes(), paper.read_bytes())
+
+    def test_rules_source_missing_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            self._workspace(root)
+            rules = self._rules_with_paper_source(root, "absent.pdf")
+            code, report = self._build(root, "--rules", str(rules))
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_SOURCE_MISSING", " ".join(report["errors"]))
+
+    def test_symlink_slot_target_cannot_escape_root(self) -> None:
+        """submission 是指向交付根外的 symlink 时，写入前必须被 resolve 拦下。"""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _, paper = self._workspace(root)
+            outside = root / "outside"
+            outside.mkdir()
+            deliverables = root / "Paper-Outputs/deliverables"
+            deliverables.mkdir(parents=True)
+            try:
+                (deliverables / "submission").symlink_to(outside, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"无法创建符号链接：{exc}")
+            code, report = self._build(root, "--slot", f"paper={paper}")
+            self.assertEqual(code, 1)
+            self.assertIn("SLOT_TARGET_ESCAPES_ROOT", " ".join(report["errors"]))
+            self.assertEqual(list(outside.iterdir()), [], "不得向交付根外写入任何文件")
+
+
 if __name__ == "__main__":
     unittest.main()

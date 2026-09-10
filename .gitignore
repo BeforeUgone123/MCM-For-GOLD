@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 .DS_Store
+# 竞赛运行产物目录（F10）：发布清单只按 git tracked 源码，运行产物单独验收
+MCM-Result/

@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -72,8 +73,11 @@ class RepositoryIntegrityTests(unittest.TestCase):
             self.assertEqual(actual, expected, relative)
         # Linked worktrees store .git as a pointer file rather than a directory.
         if (ROOT / ".git").exists():
+            # F10：发布边界只含 git tracked 源码。此前加 --others --exclude-standard
+            # 会把按规范在当前目录生成的 MCM-Result/ 运行产物也算成发布成员，
+            # 正常使用仓库后本测试必然失败。
             result = subprocess.run(
-                ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+                ["git", "ls-files", "--cached"],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -90,8 +94,43 @@ class RepositoryIntegrityTests(unittest.TestCase):
                 and path.name not in {"MANIFEST.sha256", ".DS_Store"}
                 and path.suffix != ".pyc"
                 and "__pycache__" not in path.parts
+                and "MCM-Result" not in path.relative_to(ROOT).parts
             }
         self.assertEqual(listed, expected_files)
+
+    def test_untracked_result_workspace_is_not_release_content(self) -> None:
+        """F10 验收：干净仓库 → 初始化 → 生成结果 → 源码校验仍只认 tracked 文件。"""
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True,
+                           capture_output=True)
+            (repo / ".gitignore").write_text("MCM-Result/\n", encoding="utf-8")
+            (repo / "SKILL.md").write_text("# demo\n", encoding="utf-8")
+            subprocess.run(["git", "add", ".gitignore", "SKILL.md"], cwd=repo,
+                           check=True, capture_output=True)
+            # 按 skill 规范使用：在工作目录生成 MCM-Result/ 运行产物（未跟踪）
+            artifact = repo / "MCM-Result" / "Review-Results"
+            artifact.mkdir(parents=True)
+            (artifact / "T8_FINAL_CHECK.md").write_text("run artifact\n", encoding="utf-8")
+            result = subprocess.run(
+                ["git", "ls-files", "--cached"],
+                cwd=repo, check=True, capture_output=True, text=True,
+            )
+            tracked = set(result.stdout.splitlines())
+            self.assertEqual(tracked, {".gitignore", "SKILL.md"})
+            self.assertFalse(any(item.startswith("MCM-Result/") for item in tracked), tracked)
+            ignored = subprocess.run(
+                ["git", "check-ignore", "MCM-Result/Review-Results/T8_FINAL_CHECK.md"],
+                cwd=repo, capture_output=True, text=True,
+            )
+            self.assertEqual(ignored.returncode, 0, ignored.stdout + ignored.stderr)
+
+    def test_gitignore_excludes_result_workspace(self) -> None:
+        lines = [
+            line.strip()
+            for line in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertIn("MCM-Result/", lines)
 
     def test_third_party_snapshots_are_excluded_from_mit_notice(self) -> None:
         notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")

@@ -124,6 +124,7 @@ output:
 3. **ROUTE**：只调用当前主要缺口对应的一个阶段专家。T2/T3、T5/T7 可并行推进，但各自独立交接，并遵守下面的**多会话写台账纪律**。
 4. **NATURE**：按 `references/nature-integrated-playbook.md` 直接执行本阶段的内置证据、图表、写作或交付规范；不调用外部 Nature skill。
 5. **VERIFY**：读取阶段专家和内置 Nature 产物的实际文件与命令输出。
+   T1/T4/T5 按[比赛迭代契约](references/competition-iteration.md)分别核对风险探针、本问及全问保底、返工依赖。T7/T8 的论文契约必须实际调用迭代检查；上游被替代时，受影响的结果、图表、review 和签署范围先失效，旧文件哈希正确不能恢复它们。并行阶段各自产物交给一个明确的合并负责人，避免多方同时改共享表。
 6. **REVIEW**：冻结本阶段工件，路由与 producer 不同上下文的 reviewer，按 `30+70` rubric 生成 R1；T6-T8 或 R1 总分 80-90 时盲审 R2，逐项取低生成 FINAL，并运行 `templates/verify_stage_review.py`（该脚本同时校验本阶段必读文档登记，缺项直接判 FAIL）。
 7. **STATUS**：同时读取分数、硬门禁与人类待决，只接受 `PASS`、`PASS_WITH_LIMITATIONS`、`NEEDS_HUMAN`、`BLOCKED` 四种阶段状态；三者冲突时取更严格结论。
 8. **SIGNOFF**：跨越 H-001 至 H-005 时生成单一裁决简报；live 模式等待人确认。
@@ -161,6 +162,7 @@ output:
 74 小时基准：T1 0-4h，T2 4-12h，T3 8-16h，T4 12-26h，T5 26-46h，T6 46-58h，T7 36-66h，T8 66-74h。其他赛制按总时长比例缩放。
 
 - 12h 前定题定路线；26h 前第一问出数；48h 起随时可交；最后 8h 禁止引入新模型。
+- 第一问突破后，按题目依赖与剩余预算设全问最小交付检查点，登记每问基线、真实输出和最低验证；未达到时只能称首问版本，不得称全题保底。复杂改进先有本问可比基线，不用 Q1 的指标代替其他问。
 - 单一路线 3h 无实质进展：切换已登记备选，不频繁改题。
 - 求解器超时：降维、松弛、离散化或启发式，并披露近似影响。
 - 剩余少于 12h 且有未完成问题：交付简化模型、明确结论和局限，不留空白。
@@ -199,15 +201,15 @@ live 模式只用真实墙钟。rehearsal 同时记录 `wall_used` 与 `logical_
 
 | 阶段 | 必读 references（除下表外，每阶段均含 `stage-review-scoring.md` 与 `stage-contract.md`） |
 |---|---|
-| T0（含启动） | `rules-2026.md`、`output-layout.md`、`nature-evidence-data.md`、`human-ai-charter.md` |
-| T1 | `rules-2026.md`、`methods-atlas.md` |
+| T0（含启动） | `rules-2026.md`、`output-layout.md`、`nature-evidence-data.md`、`human-ai-charter.md`、`release-workflow.md` |
+| T1 | `rules-2026.md`、`methods-atlas.md`、`competition-iteration.md` |
 | T2 | `methods-atlas.md`、`frontier-cards.md`、`literature-library.md`、`nature-evidence-data.md` |
 | T3 | `nature-evidence-data.md`、`evidence-contract.md` |
-| T4 | **`nature-figures.md`**、`evidence-contract.md` |
-| T5 | `methods-atlas.md`、`frontier-cards.md`、**`nature-figures.md`** |
+| T4 | **`nature-figures.md`**、`evidence-contract.md`、`competition-iteration.md` |
+| T5 | `methods-atlas.md`、`frontier-cards.md`、**`nature-figures.md`**、`competition-iteration.md` |
 | T6 | **`adversarial-gates.md`**、`nature-evidence-data.md` |
-| T7 | **`rubric-and-writing.md`**、`nature-writing-office.md`、**`nature-figures.md`**、**`literature-library.md`** |
-| T8 | `rules-2026.md`、`adversarial-gates.md`、`nature-writing-office.md` |
+| T7 | **`rubric-and-writing.md`**、`nature-writing-office.md`、**`nature-figures.md`**、**`literature-library.md`**、`competition-iteration.md`、`release-workflow.md` |
+| T8 | `rules-2026.md`、`adversarial-gates.md`、`nature-writing-office.md`、`competition-iteration.md`、`release-workflow.md`、`clean-reproduction.md` |
 
 演练/晋升场景另需 `training-protocol.md`，但它不挂在任何阶段上，因此**不在机检清单内**——这一条靠人守。
 上表与 `templates/verify_stage_review.py` 的 `REQUIRED_DOCS` / `DOC_GATE_UNIVERSAL` 同源，改一处必须同步另一处；

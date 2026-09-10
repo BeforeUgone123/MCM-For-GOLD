@@ -4,7 +4,7 @@
 
 本项目与 Nature Portfolio 无官方关联。“Nature”表示高影响力科学传播中的论证与质量控制方法，赛事规则、题面和科学正确性始终优先。
 
-当前版本是 `v2.4-paper-closure`，新增逐问论文覆盖账本、固定七维 rubric、同源阅读/提交双版本和 `verify_paper_contract.py`。已知题红灯、修复和页数负对照已实测；2026-08-05 经用户明确授权晋升为 live，未完成的前向 Gate 作为上线后验证债保留。
+live 祖先版本是 `v2.4-paper-closure`，包含逐问论文覆盖账本、固定七维 rubric、同源阅读/提交双版本和 `verify_paper_contract.py`。已知题红灯、修复和页数负对照已实测；2026-08-05 经用户明确授权晋升为 live。当前仓库候选状态以 `GROUP.yaml` 为准，不能把祖先的晋升视为本候选已晋升。
 
 本目录同时承载候选 `v2.6-writing-norms-candidate`（状态 `CANDIDATE_NOT_LIVE`，未同步 live、未发布）：在 v2.4 之上给论文契约增加行文深度机检（触线闭环 + 形态核查 + `NEEDS_EXPANSION`/`DEPTH_FORM_CHECKS_PASSED`），并在 rubric、stage review 与 T7 写作指令中加入篇幅预算与评审锚点。设计依据见 `mcm-gold-training/research/writing-norms-2026-08-06/SPEC.md`，验证结果与验证债见 `CANDIDATE_STATUS.md`。
 
@@ -62,7 +62,7 @@ ${CODEX_HOME:-$HOME/.codex}/skills/
   mcm-gold-t8-submit/
 ```
 
-当前版本已晋升为 live。十个 skill 必须保持同级安装；发布状态、已验证项和上线后验证债见 `CANDIDATE_STATUS.md` 与 `GROUP.yaml`。
+当前仓库仍是候选。十个 skill 必须保持同级安装；状态、已验证项与前向验证债见 `CANDIDATE_STATUS.md` 与 `GROUP.yaml`。安装同步与晋升是不同动作，结构测试通过不自动改变候选状态。
 
 在候选仓库 `main` 干净树上运行 `bash tooling/sync_install.sh --check` 检查七处副本方向，再运行 `bash tooling/sync_install.sh` 同步十个目录；脚本以同路径 Git 祖先内容判定落后，遇副本独有内容即停止，备份写入 `.git/sync-install-backups/`，完成后反向 diff 必须为空。同步后可用 `CODEX_HOME="$HOME/.codex" python3 -m unittest discover -s tests -p test_repository.py -k explicit_codex -v` 检查安装一致性。
 

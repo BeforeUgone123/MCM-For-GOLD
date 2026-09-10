@@ -12,26 +12,40 @@ deliverables/ 下，终检清单里的路径全部落空，而没有任何检查
 
 幂等：重复运行只覆盖生成物，不触碰源文件。冻结件一律复制，不移动。
 
+AI 披露必须显式解决：--ai-used/--no-ai-used 或规则配置 disclosure.ai_used；
+缺省配置为 null（未声明），未声明即 FAIL，不把「未知」静默当「未使用」。
+CLI 声明会合入生效配置并参与 rules_sha256，报告可据此区分。
+
 用法：
     python3 build_deliverables.py \\
         --workspace MCM-Result \\
         --submission-pdf MCM-Result/Paper-Outputs/paper/main_submission.pdf \\
         --support-src MCM-Result/Paper-Outputs/deliverables/_support_src \\
         --print-pdf MCM-Result/Paper-Outputs/paper/main.pdf \\
-        --extra MCM-Result/Paper-Outputs/deliverables/result1.xlsx
+        --extra MCM-Result/Paper-Outputs/deliverables/result1.xlsx \\
+        --ai-used
+    # 赛区/赛事覆写规则（与内置 rules-cumcm-2026.json 深合并）：
+    python3 build_deliverables.py ... --rules region.json
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
-SIZE_LIMIT = 20 * 1024 * 1024  # 20 MB，规则规定的单文件上限
+try:
+    from rules_config import load_rules, rules_sha256
+except ModuleNotFoundError:  # 被 importlib 不带脚本目录加载时（测试探针）补一次路径
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from rules_config import load_rules, rules_sha256
+
 # 不进 support.zip 的系统产物、版本库、环境与凭据。危险项同时报错。
 PRIVATE_NAMES = {".git", ".venv", "venv", ".svn", ".hg", ".env", "node_modules"}
 EXCLUDE_NAMES = {".DS_Store", "__pycache__", ".ipynb_checkpoints"} | PRIVATE_NAMES
@@ -66,13 +80,268 @@ def visible_files(root: Path) -> list[Path]:
     )
 
 
+def verify_pdf_readable(path: Path) -> dict[str, object]:
+    """PDF 可读性的实证核验：文件头只是门槛，必须再经一个真实解析器回读。
+
+    pdftotext → pdfinfo → pypdf/PyPDF2 依次兜底；全部不可用时 verified=False，
+    调用方只能报 UNVERIFIED，不得只凭 %PDF- 文件头声称「可读」。
+    """
+    result: dict[str, object] = {"verified": False, "method": None, "error": None}
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(1024)
+    except OSError as exc:
+        result["error"] = str(exc)
+        return result
+    if b"%PDF-" not in head:
+        result["error"] = "文件头缺少 %PDF- 标记，不是 PDF"
+        return result
+    if shutil.which("pdftotext"):
+        proc = subprocess.run(
+            ["pdftotext", str(path), "-"], capture_output=True, check=False
+        )
+        if proc.returncode != 0:
+            result["error"] = "pdftotext 回读失败，PDF 不可读"
+        else:
+            result.update(verified=True, method="pdftotext")
+        return result
+    if shutil.which("pdfinfo"):
+        proc = subprocess.run(
+            ["pdfinfo", str(path)], capture_output=True, check=False
+        )
+        if proc.returncode != 0 or b"Pages:" not in proc.stdout:
+            result["error"] = "pdfinfo 回读失败，PDF 不可读"
+        else:
+            result.update(verified=True, method="pdfinfo")
+        return result
+    for module_name in ("pypdf", "PyPDF2"):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        try:
+            reader = module.PdfReader(str(path))
+            len(reader.pages)
+        except Exception as exc:  # 解析器存在但文件坏：这是可读性 verdict，不是环境问题
+            result["error"] = f"{module_name} 解析失败：{exc}"
+            return result
+        result.update(verified=True, method=module_name)
+        return result
+    return result
+
+
+def check_ai_detail(
+    rules: dict,
+    ai_used: bool | None,
+    staging: Path,
+    zip_target: Path,
+    errors: list[str],
+    warnings: list[str],
+) -> dict[str, object]:
+    """AI 使用声明与详情文件的物理核验（F01）。
+
+    名称以规则配置 disclosure.ai_detail_file 为唯一来源（官网现行 HTML 第 4 条：
+    「AI工具使用详情.pdf」，AI 后无空格）。「文档里写过这个名字」不等于包里有
+    正确文件——这里核对的是 staging 实物与最终 ZIP 条目，且拒绝仅差空格的错名。
+    ai_used=None 是未声明：最终提交前必须显式解决，一律 FAIL。
+    """
+    detail_name = rules.get("disclosure", {}).get("ai_detail_file", "")
+    check: dict[str, object] = {
+        "declared_ai_used": ai_used,
+        "expected_name": detail_name,
+        "status": "SKIPPED",
+    }
+    errors_before = len(errors)
+    if not detail_name:
+        errors.append("RULES_CONFIG_INVALID 规则配置缺 disclosure.ai_detail_file")
+        return check
+
+    staged = staging / detail_name
+    # 仅差空白字符的错名（如实测的「AI 工具使用详情.pdf」）：逐字符相同才合规。
+    wrong_variants = [
+        path.relative_to(staging).as_posix()
+        for path in staging.rglob("*")
+        if path.is_file() and path.name != detail_name
+        and "".join(path.name.split()) == detail_name
+    ]
+    if wrong_variants:
+        errors.append(
+            "AI_DETAIL_NAME_WRONG 支撑材料中文件名不准确："
+            + ", ".join(wrong_variants)
+            + f"。官方第 4 条指定「{detail_name}」（AI 后无空格），逐字符一致才合规"
+        )
+
+    if ai_used is None:
+        if staged.is_file() or wrong_variants:
+            errors.append(
+                "AI_DETAIL_PRESENT_BUT_UNDECLARED 支撑材料含 AI 详情文件，"
+                "但本题未显式声明是否使用 AI；先解决披露口径再打包"
+            )
+        else:
+            errors.append(
+                "AI_USAGE_UNDECLARED 未声明是否使用 AI（--ai-used/--no-ai-used，或"
+                "规则配置 disclosure.ai_used）；最终提交必须显式解决，"
+                "不得把「未知」静默当「未使用」"
+            )
+        check["status"] = "UNDECLARED"
+        return check
+
+    if ai_used is False:
+        if staged.is_file() or wrong_variants:
+            errors.append(
+                "AI_DETAIL_PRESENT_BUT_DECLARED_UNUSED 声明未使用 AI，"
+                f"支撑材料却含 {detail_name}；披露口径必须一致，二选一修正"
+            )
+            check["status"] = "FAIL"
+        else:
+            check["status"] = "NOT_REQUIRED"
+        return check
+
+    # ai_used is True
+    if not staged.is_file():
+        errors.append(
+            f"AI_DETAIL_MISSING 声明使用了 AI，支撑材料缺 {detail_name}（AI 规定第 4 条）"
+        )
+        check["status"] = "FAIL"
+        return check
+
+    readability = verify_pdf_readable(staged)
+    check["readability_method"] = readability["method"]
+    if readability["error"]:
+        errors.append(f"AI_DETAIL_UNREADABLE {detail_name} 不可读：{readability['error']}")
+    elif not readability["verified"]:
+        warnings.append(
+            f"AI_DETAIL_READABILITY_UNVERIFIED 本机无 pdftotext/pdfinfo/PDF 解析库，"
+            f"{detail_name} 只通过文件头检查，可读性未实证；不得据此声称「可读 PDF 已核验」"
+        )
+
+    if not zip_target.is_file():
+        errors.append(f"AI_DETAIL_ZIP_MISSING 支撑包不存在，无法核对 ZIP 条目：{zip_target}")
+    else:
+        with zipfile.ZipFile(zip_target) as archive_zip:
+            names = archive_zip.namelist()
+            if detail_name not in names:
+                errors.append(
+                    f"AI_DETAIL_ZIP_MISSING 支撑包 ZIP 内无准确路径 {detail_name}；"
+                    "「文档包含名称」不等于「包里有正确文件」"
+                )
+            else:
+                payload = archive_zip.read(detail_name)
+                if hashlib.sha256(payload).hexdigest() != sha256_of(staged):
+                    errors.append(
+                        f"AI_DETAIL_ZIP_DRIFT ZIP 内的 {detail_name} 与 staging 实物哈希不一致"
+                    )
+                elif b"%PDF-" not in payload[:1024]:
+                    errors.append(f"AI_DETAIL_ZIP_UNREADABLE ZIP 内的 {detail_name} 不是可读 PDF")
+    check["staged"] = detail_name
+    if len(errors) > errors_before:
+        check["status"] = "FAIL"
+    elif not readability["verified"]:
+        check["status"] = "UNVERIFIED"
+    else:
+        check["status"] = "OK"
+    return check
+
+
+def slot_target(root: Path, entry: dict, errors: list[str]) -> Path | None:
+    """槽位写入目标：先建父目录再 resolve，确认真实路径仍在交付根之内。
+
+    词法检查挡不住 symlink：root/submission 若是指向别处的链接，复制会写到
+    交付根外。只在实际写入前解析这几个路径，不做泛化扫描。
+    """
+    relative = entry["path"]
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    resolved_root = root.resolve()
+    resolved_target = target.resolve()
+    try:
+        resolved_target.relative_to(resolved_root)
+    except ValueError:
+        errors.append(
+            f"SLOT_TARGET_ESCAPES_ROOT {relative} 经符号链接解析到交付根之外："
+            f"{resolved_target}；拒绝写入"
+        )
+        return None
+    return resolved_target
+
+
+def resolve_slot_sources(
+    rules: dict,
+    args: argparse.Namespace,
+    errors: list[str],
+) -> dict[str, Path | None]:
+    """为每个附件槽位解析唯一装配源。
+
+    support 槽位一律由脚本从 staging 生成（外部成品会绕开 staging 一致性链）；
+    其余槽位接受三种来源且必须恰好一种：--submission-pdf（仅 paper）、
+    --slot role=路径、规则槽位 source（相对 --workspace）。缺传、未知 role、
+    多来源冲突、源文件不存在都是 FAIL——不能要求人预放交付目录才能通过。
+    """
+    sources: dict[str, Path | None] = {}
+    overrides: dict[str, Path] = {}
+    for item in args.slot:
+        role, separator, raw = item.partition("=")
+        if not separator or not role.strip() or not raw.strip():
+            errors.append(f"SLOT_SPEC_INVALID --slot 须为 role=路径：{item!r}")
+            continue
+        role = role.strip()
+        known = {entry.get("slot") for entry in rules["attachment_slots"]}
+        if role not in known:
+            errors.append(f"UNKNOWN_SLOT_ROLE --slot 引用了规则配置外的槽位：{role}")
+            continue
+        if role in overrides:
+            errors.append(f"SLOT_SOURCE_CONFLICT --slot {role} 重复指定")
+            continue
+        overrides[role] = Path(raw.strip())
+
+    for entry in rules["attachment_slots"]:
+        role = entry["slot"]
+        candidates: list[tuple[str, Path]] = []
+        if role == "paper" and args.submission_pdf is not None:
+            candidates.append(("--submission-pdf", args.submission_pdf))
+        if role in overrides:
+            candidates.append(("--slot", overrides[role]))
+        if entry.get("source"):
+            candidates.append(("rules source", args.workspace / entry["source"]))
+        if role == "support":
+            if candidates:
+                errors.append(
+                    f"SLOT_SOURCE_CONFLICT support 槽位由脚本从 staging 生成，"
+                    f"不接受外部成品：{[origin for origin, _ in candidates]}"
+                )
+            sources[role] = None
+            continue
+        if not candidates:
+            errors.append(
+                f"SLOT_SOURCE_MISSING 槽位 {role} 未指定装配源"
+                + ("（--submission-pdf、--slot paper=路径或规则 source 三选一）"
+                   if role == "paper" else "（--slot 或规则 source 二选一）")
+            )
+            continue
+        if len(candidates) > 1:
+            errors.append(
+                f"SLOT_SOURCE_CONFLICT 槽位 {role} 有多个装配来源："
+                f"{[origin for origin, _ in candidates]}；同一槽位只能有一种来源"
+            )
+            continue
+        origin, source = candidates[0]
+        if not source.is_file():
+            errors.append(f"SLOT_SOURCE_MISSING 槽位 {role} 的装配源不存在（{origin}）：{source}")
+            continue
+        sources[role] = source
+    return sources
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--workspace", type=Path, default=Path("MCM-Result"))
-    parser.add_argument("--submission-pdf", type=Path, required=True,
-                        help="提交版论文，首页须为摘要页")
+    parser.add_argument("--submission-pdf", type=Path, default=None,
+                        help="提交版论文（paper 槽位的装配源之一），首页须为摘要页")
+    parser.add_argument("--slot", action="append", default=[], metavar="role=路径",
+                        help="附件槽位装配源（可多次）：role 必须在规则配置的 attachment_slots 中；"
+                             "support 槽位由脚本从 staging 生成，不接受外部成品")
     parser.add_argument("--support-src", type=Path, required=True,
                         help="支撑材料源目录：README、requirements、run_all.py、src/、data/、figures/、intermediate/ 等")
     parser.add_argument("--print-pdf", type=Path, default=None,
@@ -87,6 +356,12 @@ def main() -> int:
                         help="额外随支撑包提交的文件，如 result1.xlsx")
     parser.add_argument("--archive-src", type=Path, nargs="*", default=[],
                         help="台账目录；其中的过程文件复制进 archive/，不进提交包")
+    parser.add_argument("--rules", type=Path, default=None,
+                        help="生效规则配置 JSON（与内置 rules-cumcm-2026.json 深合并）。"
+                             "优先级：命令行显式参数 > --rules 文件 > 内置默认")
+    parser.add_argument("--ai-used", action=argparse.BooleanOptionalAction, default=None,
+                        help="显式声明本题是否使用 AI；缺省读规则配置 disclosure.ai_used。"
+                             "声明使用时核验支撑包内 AI 详情的准确文件名与可读 PDF")
     parser.add_argument("--output", type=Path, default=None, help="清单 JSON 落盘路径")
     args = parser.parse_args()
 
@@ -94,10 +369,24 @@ def main() -> int:
     warnings: list[str] = []
     root = args.workspace / "Paper-Outputs" / "deliverables"
 
-    if not args.submission_pdf.is_file():
-        errors.append(f"SUBMISSION_PDF_MISSING 提交版不存在：{args.submission_pdf}")
+    try:
+        rules = load_rules(args.rules)
+    except ValueError as exc:
+        emit({"status": "FAIL", "errors": [f"RULES_CONFIG_INVALID {exc}"],
+              "warnings": warnings}, args.output)
+        return 1
+    # 是否使用 AI 只能来自显式声明：CLI 参数优先，其次规则配置；缺省配置为
+    # null（未声明），未声明在 check_ai_detail 一律 FAIL——不得把未知静默当未使用。
+    # CLI 声明合入生效配置并参与 rules_sha256，报告可据此区分不同声明。
+    ai_used = args.ai_used if args.ai_used is not None else rules.get("disclosure", {}).get("ai_used")
+    if args.ai_used is not None:
+        rules.setdefault("disclosure", {})["ai_used"] = args.ai_used
+
     if not args.support_src.is_dir():
         errors.append(f"SUPPORT_SRC_MISSING 支撑材料源目录不存在：{args.support_src}")
+
+    # 槽位装配源解析：缺传、未知 role、多来源冲突、源缺失都直接 FAIL
+    slot_sources = resolve_slot_sources(rules, args, errors)
     if errors:
         emit({"status": "FAIL", "errors": errors, "warnings": warnings}, args.output)
         return 1
@@ -202,11 +491,29 @@ def main() -> int:
         artifact_check = {"checked": checked_art, "drifted": drifted_art,
                           "not_packed": missing_art}
 
-    # --- submission/：论文 + 支撑包 ---
-    paper_target = submission / "paper.pdf"
-    shutil.copy2(args.submission_pdf, paper_target)
+    # --- submission/：按附件槽位装配（路径上限取自规则配置，写入前 resolve 防逃逸） ---
+    # 逃逸类错误必须在任何写入前叫停；但只拦槽位目标本身的错误——支撑材料隐私条目等
+    # 既有错误不在这里熔断，staging/zip 仍按原流程产出，最终统一报 FAIL。
+    slot_targets: dict[str, Path] = {}
+    slot_errors: list[str] = []
+    for entry in rules["attachment_slots"]:
+        target = slot_target(root, entry, slot_errors)
+        if target is not None:
+            slot_targets[entry["slot"]] = target
+    if slot_errors:
+        errors.extend(slot_errors)
+        emit({"status": "FAIL", "errors": errors, "warnings": warnings}, args.output)
+        return 1
 
-    zip_target = submission / "support.zip"
+    assembled_from: dict[str, str] = {}
+    for entry in rules["attachment_slots"]:
+        role = entry["slot"]
+        if role == "support":
+            continue
+        shutil.copy2(slot_sources[role], slot_targets[role])
+        assembled_from[role] = str(slot_sources[role])
+
+    zip_target = slot_targets["support"]
     if zip_target.exists():
         zip_target.unlink()
     files = visible_files(staging)
@@ -237,32 +544,55 @@ def main() -> int:
                     shutil.copy2(path, archive / path.name)
                     archived += 1
 
-    # --- 物理校验 ---
-    sizes = {}
-    for label, path in (("paper.pdf", paper_target), ("support.zip", zip_target)):
-        size = path.stat().st_size
-        sizes[label] = size
-        if size > SIZE_LIMIT:
+    # --- 附件槽位装配核验：槽位不是配置摆设，逐一核对实物、大小上限与类型 ---
+    # 大小上限的唯一权威是各槽位 max_bytes（rules_config 校验过正整数）；路径已经
+    # load_rules 拒绝绝对路径与 ..，装配不会写出 root。
+    slot_reports: dict[str, object] = {}
+    for entry in rules["attachment_slots"]:
+        relative = entry["path"]
+        target = slot_targets.get(entry["slot"], root / relative)
+        if not target.is_file():
+            errors.append(f"SLOT_MISSING 附件槽位未装配：{relative}")
+            continue
+        size = target.stat().st_size
+        info: dict[str, object] = {
+            "bytes": size,
+            "sha256": sha256_of(target),
+            "assembled_from": assembled_from.get(entry["slot"], "generated(staging)"),
+        }
+        if size > entry["max_bytes"]:
             errors.append(
-                f"SIZE_LIMIT_EXCEEDED {label} {size} bytes > {SIZE_LIMIT}；须压缩或移出非必要内容"
+                f"SIZE_LIMIT_EXCEEDED {relative} {size} bytes > {entry['max_bytes']}；"
+                "须压缩或移出非必要内容"
             )
+        kind = entry.get("kind")
+        if kind == "pdf":
+            with target.open("rb") as handle:
+                if b"%PDF-" not in handle.read(1024):
+                    errors.append(f"SLOT_KIND_MISMATCH {relative} 声明 kind=pdf 但无 PDF 文件头")
+        elif kind == "zip":
+            if not zipfile.is_zipfile(target):
+                errors.append(f"SLOT_KIND_MISMATCH {relative} 声明 kind=zip 但不是 ZIP")
+            else:
+                with zipfile.ZipFile(target) as probe:
+                    info["entries"] = len(probe.namelist())
+        slot_reports[relative] = info
     if not files:
         errors.append("SUPPORT_EMPTY staging/support 为空，支撑包不能只有壳")
+
+    # --- AI 披露物理核验：准确文件名与 ZIP 内可读 PDF（F01） ---
+    ai_check = check_ai_detail(rules, ai_used, staging, zip_target, errors, warnings)
 
     report = {
         "schema_version": 1,
         "status": "FAIL" if errors else ("PASS_WITH_WARNINGS" if warnings else "PASS"),
         "root": str(root),
-        "submission": {
-            "paper.pdf": {"bytes": sizes.get("paper.pdf"), "sha256": sha256_of(paper_target)},
-            "support.zip": {
-                "bytes": sizes.get("support.zip"),
-                "sha256": sha256_of(zip_target),
-                "entries": len(files),
-            },
-        },
+        "rules_source": str(args.rules) if args.rules else "default",
+        "rules_sha256": rules_sha256(rules),
+        "attachment_slots": slot_reports,
         "code_check": code_check,
         "artifact_check": artifact_check,
+        "ai_check": ai_check,
         "staging_files": copied,
         "archive_files": archived,
         "print_ready": (print_dir / "paper_print.pdf").is_file(),

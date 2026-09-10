@@ -15,6 +15,10 @@ import sys
 from pathlib import Path
 from typing import Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rules_config import attachment_slot, load_rules, rules_sha256
+from verify_release import binding
+
 
 COVERAGE_COLUMNS = [
     "question_id",
@@ -1298,7 +1302,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--support-root", type=Path)
     parser.add_argument("--target-score", type=float, default=88)
     parser.add_argument("--advisory-min-pages", type=int, default=18, help="已废弃：深度触线改由 --depth-trigger-pages/--depth-trigger-chars 控制")
-    parser.add_argument("--max-body-pages", type=int, default=30)
+    parser.add_argument("--max-body-pages", type=int, default=None,
+                        help="显式覆盖正文页数；缺省从 --rules 生效配置读取")
+    parser.add_argument("--rules", type=Path, help="与打包器使用同一份规则 JSON")
+    parser.add_argument("--release-id", help="冻结清单的 release_id；正式 T8 必传")
+    parser.add_argument("--iteration-workspace", type=Path,
+                        help="T7/T8 必传：实际核对探针、逐问基线与依赖失效")
+    parser.add_argument("--problem", help="所选题号，配合迭代探针核对")
     parser.add_argument("--reader-pages", type=int)
     parser.add_argument("--submission-pages", type=int)
     parser.add_argument("--depth-trigger-pages", type=int, default=14)
@@ -1344,6 +1354,58 @@ def main() -> int:
     errors: list[dict[str, str]] = []
     expansions: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
+    try:
+        effective_rules = load_rules(args.rules)
+        if args.max_body_pages is not None:
+            effective_rules['paper']['max_body_pages'] = args.max_body_pages
+        args.max_body_pages = effective_rules['paper']['max_body_pages']
+        if type(args.max_body_pages) is not int or args.max_body_pages < 1:
+            raise ValueError('max_body_pages 必须是正整数')
+    except (ValueError, KeyError, TypeError) as exc:
+        print(json.dumps({'status': 'FAIL_CONTRACT', 'errors': [str(exc)]}, ensure_ascii=False))
+        return 1
+    input_bindings = []
+    for role, path in [('reader', args.reader), ('submission', args.submission),
+                       ('coverage', args.coverage), ('rubric', args.rubric),
+                       ('results_ledger', args.results_ledger), ('citation_log', args.citation_log),
+                       ('literature_library', args.literature_library), ('rules_file', args.rules)]:
+        if path is not None and path.is_file():
+            input_bindings.append(binding(role, path))
+    for role, root in [('source', args.source_root), ('support', args.support_root)]:
+        if root and root.is_dir():
+            for path in sorted(root.rglob('*')):
+                if path.is_file() and '__pycache__' not in path.parts:
+                    input_bindings.append(binding(f'{role}:{path.relative_to(root).as_posix()}', path))
+    if args.submission.is_file() and args.submission.stat().st_size > attachment_slot(effective_rules, 'paper')['max_bytes']:
+        add_issue(errors, 'PAPER_SIZE_LIMIT', '提交论文超过生效规则大小限制')
+    iteration_check = {'status': 'NOT_RUN'}
+    if args.iteration_workspace:
+        from verify_iteration import evaluate_iteration
+        # The paper coverage ledger independently supplies the question inventory.
+        try:
+            with args.coverage.open(encoding='utf-8-sig', newline='') as handle:
+                questions = sorted({row['question_id'] for row in csv.DictReader(handle) if row.get('question_id')})
+            iteration_check = evaluate_iteration(args.iteration_workspace.resolve(), questions=questions,
+                                                require_problems=[args.problem] if args.problem else None)
+            iteration_check["required_questions"] = questions
+            iteration_check["required_problems"] = [args.problem] if args.problem else []
+            if not args.problem:
+                add_issue(errors, 'ITERATION_PROBLEM_MISSING', '--iteration-workspace 须同时提供 --problem，防止空探针清单通过')
+            if iteration_check['status'] != 'PASS':
+                add_issue(errors, 'ITERATION_NOT_CURRENT', json.dumps(iteration_check, ensure_ascii=False))
+            for relative in ('Intermediate-Outputs/ITERATION_GRAPH.json',
+                             'Intermediate-Outputs/PER_QUESTION_BASELINE.json',
+                             'Review-Results/T1_RISK_PROBE.jsonl'):
+                path = args.iteration_workspace / relative
+                if path.is_file():
+                    input_bindings.append(binding('iteration:' + path.name, path))
+            # Bind referenced evidence too: a green graph pointing at changed input is stale.
+            if isinstance(iteration_check.get('input_bindings'), list):
+                input_bindings.extend(iteration_check['input_bindings'])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            add_issue(errors, 'ITERATION_UNREADABLE', str(exc))
+    else:
+        add_issue(warnings, 'ITERATION_NOT_RUN', '本次仅检查论文契约，不证明返工与全问保底通过；T8 release 不接受此状态')
 
     for flag, path in (("--reader", args.reader), ("--submission", args.submission)):
         if path.suffix.lower() != ".pdf" and not args.allow_text_input:
@@ -1458,6 +1520,11 @@ def main() -> int:
 
     report = {
         "schema_version": 1,
+        "release_id": args.release_id,
+        "rules_sha256": rules_sha256(effective_rules),
+        "effective_rules": effective_rules,
+        "inputs": input_bindings,
+        "iteration_check": iteration_check,
         "status": status,
         "rubric_total": rubric_total,
         "target_score": args.target_score,

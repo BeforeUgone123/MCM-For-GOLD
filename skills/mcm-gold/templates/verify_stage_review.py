@@ -11,6 +11,9 @@ import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from verify_release import verify_release
+
 
 ANCHORS = {
     "MISSING": Decimal("0"),
@@ -69,15 +72,15 @@ VAGUE_OBSERVATIONS = {"已检查", "质量良好", "符合要求", "通过", "pa
 # 这些规范只以文档形式存在，漏读不会被任何其他检查发现——已实测出现过
 # 「18 份文档只读 2 份、机检全绿而写作/图表/文献规范全部落空」的失效模式。
 REQUIRED_DOCS = {
-    "T0": ["rules-2026.md", "output-layout.md", "nature-evidence-data.md", "human-ai-charter.md"],
-    "T1": ["rules-2026.md", "methods-atlas.md"],
+    "T0": ["rules-2026.md", "output-layout.md", "nature-evidence-data.md", "human-ai-charter.md", "release-workflow.md"],
+    "T1": ["rules-2026.md", "methods-atlas.md", "competition-iteration.md"],
     "T2": ["methods-atlas.md", "frontier-cards.md", "literature-library.md", "nature-evidence-data.md"],
     "T3": ["nature-evidence-data.md", "evidence-contract.md"],
-    "T4": ["nature-figures.md", "evidence-contract.md"],
-    "T5": ["methods-atlas.md", "frontier-cards.md", "nature-figures.md"],
+    "T4": ["nature-figures.md", "evidence-contract.md", "competition-iteration.md"],
+    "T5": ["methods-atlas.md", "frontier-cards.md", "nature-figures.md", "competition-iteration.md"],
     "T6": ["adversarial-gates.md", "nature-evidence-data.md"],
-    "T7": ["rubric-and-writing.md", "nature-writing-office.md", "nature-figures.md", "literature-library.md"],
-    "T8": ["rules-2026.md", "adversarial-gates.md", "nature-writing-office.md"],
+    "T7": ["rubric-and-writing.md", "nature-writing-office.md", "nature-figures.md", "literature-library.md", "competition-iteration.md", "release-workflow.md"],
+    "T8": ["rules-2026.md", "adversarial-gates.md", "nature-writing-office.md", "competition-iteration.md", "release-workflow.md", "clean-reproduction.md"],
 }
 # 每阶段无条件必读。`stage-contract.md` 被全部 12 个 SKILL.md 的「先读…」引用、
 # 且 Gate 判定依赖它定义的交接字段，此前却不在任何机检清单里。
@@ -319,12 +322,20 @@ def expected_status(summary: dict[str, object], totals: dict[str, Decimal]) -> s
         and totals["universal"] >= Decimal("24")
         and totals["stage_specific"] >= Decimal("56")
     ):
+        if summary.get('stage') == 'T8':
+            if summary.get('run_mode', 'live') == 'rehearsal':
+                return 'PASS_WITH_LIMITATIONS'
+            if summary.get('review_mode') == 'pre_submit':
+                return 'NEEDS_HUMAN'
         return "PASS"
     if (
         totals["total"] >= Decimal("70")
         and totals["universal"] >= Decimal("18")
         and totals["stage_specific"] >= Decimal("42")
     ):
+        if (summary.get('stage') == 'T8' and summary.get('run_mode', 'live') == 'live'
+                and summary.get('review_mode') == 'pre_submit'):
+            return 'NEEDS_HUMAN'
         return "PASS_WITH_LIMITATIONS"
     return "BLOCKED"
 
@@ -342,6 +353,29 @@ def validate_summary(
         errors.append("SUMMARY schema_version 必须为 1.0")
     if summary.get("stage") != stage:
         errors.append(f"SUMMARY stage 必须为 {stage}")
+    if stage == 'T8':
+        mode = summary.get('review_mode')
+        run_mode = summary.get('run_mode', 'live')
+        if mode not in {'pre_submit', 'post_submit'} or run_mode not in {'live', 'rehearsal'}:
+            errors.append('T8_REVIEW_MODE_REQUIRED: pre_submit/post_submit 与 live/rehearsal 必须明确')
+        release = summary.get('release')
+        must_bind = mode == 'post_submit' or (run_mode == 'live' and summary.get('review_kind') == 'FINAL')
+        if must_bind and not isinstance(release, dict):
+            errors.append('T8_RELEASE_BINDING_MISSING')
+        elif isinstance(release, dict):
+            try:
+                def local(key):
+                    raw = release[key]
+                    if not isinstance(raw, str) or not raw:
+                        raise ValueError(f'缺 {key}')
+                    item = Path(raw)
+                    return item if item.is_absolute() else path.parent / item
+                checked = verify_release(local('manifest'), local('paper_report'), local('reproduction_report'),
+                                         mode=mode, run_mode=run_mode,
+                                         receipt_path=local('receipt') if mode == 'post_submit' else None)
+                errors.extend('T8_RELEASE ' + error for error in checked['errors'])
+            except (KeyError, TypeError, ValueError) as exc:
+                errors.append(f'T8_RELEASE_BINDING_INVALID {exc}')
     review_kind = summary.get("review_kind")
     if review_kind not in {"R1", "R2", "FINAL"}:
         errors.append("SUMMARY review_kind 必须为 R1、R2 或 FINAL")
@@ -476,6 +510,12 @@ def main() -> None:
         "summary_file": str(args.summary),
         "errors": errors,
     }
+    try:
+        claimed = json.loads(args.summary.read_text(encoding='utf-8')).get('status')
+        result['claimed_stage_status'] = claimed
+        result['stage_status'] = 'BLOCKED' if errors else claimed
+    except (OSError, ValueError, AttributeError):
+        result['stage_status'] = 'BLOCKED'
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if errors:
         sys.exit(1)

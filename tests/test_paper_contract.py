@@ -241,6 +241,23 @@ class PaperContractTests(unittest.TestCase):
         result, report = self.run_contract(allow_text=True)
         self.assertEqual(result.returncode, 0, report)
         self.assertTrue(report["thresholds"]["allow_text_input"])
+
+    def test_report_binds_actual_inputs_and_custom_page_limit(self) -> None:
+        rules = self.root / 'rules.json'
+        rules.write_text(json.dumps({'paper': {'max_body_pages': 5}}), encoding='utf-8')
+        result, report = self.run_contract('--rules', str(rules), '--release-id', 'test-release')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(report['release_id'], 'test-release')
+        self.assertEqual(report['effective_rules']['paper']['max_body_pages'], 5)
+        import hashlib
+        inputs = {item['role']: item for item in report['inputs']}
+        self.assertEqual(inputs['submission']['path'], str(self.submission.resolve()))
+        self.assertEqual(inputs['submission']['sha256'], hashlib.sha256(self.submission.read_bytes()).hexdigest())
+
+    def test_missing_iteration_evidence_cannot_pass_when_requested(self) -> None:
+        result, report = self.run_contract('--iteration-workspace', str(self.root), '--problem', 'A')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ITERATION_NOT_CURRENT', [item['code'] for item in report['errors']])
         self.assertNotIn("NON_PDF_INPUT", {item["code"] for item in report["errors"]})
 
     def test_complete_contract_passes(self) -> None:

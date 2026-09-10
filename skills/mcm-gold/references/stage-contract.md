@@ -40,6 +40,7 @@
 - Gate 与终检实测写 `REVIEW_PASS_ITEMS.csv`；“已看过”“理论上可行”不是证据。
 - 阶段冻结后按 `stage-review-scoring.md` 生成独立 review 的 SCORE/SUMMARY/REPORT；原始 R1/R2 与 FINAL 只追加不覆盖。
 - 已冻结内容只通过 `FREEZE_CHANGE_LOG.md` 登记 supersession，不原地覆盖旧结论。
+- 返工按[比赛迭代契约](competition-iteration.md)登记版本依赖；先计算受影响 R/C/F、review 和签署范围的 STALE 清单，复算/复审后新建节点，不把“旧文件仍有正确哈希”当作旧结论仍然适用。失败运行保留 R-id 与 SUSPECT 证据，不进入确认论文事实。
 
 ## Gate 状态
 

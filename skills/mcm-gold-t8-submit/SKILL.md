@@ -17,7 +17,9 @@ description: 数学建模竞赛 T8 终检与提交专家。用于冻结内容后
 
 ## 执行
 
-1. 冻结候选文件，生成实际目录清单和 SHA-256；不手写猜测包内文件。提交白名单只能指向显式 `*_submission.pdf`，禁止把 `main.pdf` 重命名后当提交版。
+先读[最终版本绑定](../mcm-gold/references/release-workflow.md)、[清环境复现](../mcm-gold/references/clean-reproduction.md)与[比赛迭代契约](../mcm-gold/references/competition-iteration.md)。规则、逐问结果断言、官方输入清单和 release-id 必须传给实际工具。第 15–18 项也属于提交前核验，必须先于第 12 项 H-005 完成。
+
+1. 登记候选文件，生成实际目录清单和 SHA-256；不手写猜测包内文件。源论文必须是显式 `*_submission.pdf`，禁止把 `main.pdf` 重命名后当提交版。步骤 2 装配后用 `verify_release.py freeze` 复制为新 release 的不可覆盖副本；实际提交白名单取其 manifest 的 `artifacts`，保留源提交版到冻结副本的关联。
 1b. **装配支撑材料源目录 `_support_src/`**——它是下一步的输入，位置固定为 `MCM-Result/Paper-Outputs/deliverables/_support_src/`。下划线前缀表示它是**源目录、不是交付层**：`build_deliverables.py --support-src` 把它整份复制成 `staging/support/`，所以它的内部结构就是评委解压后看到的结构（[对抗门禁](../mcm-gold/references/adversarial-gates.md)第五节）。逐项放入：
     - `README.md`：复现说明，写明最低 Python 版本（支撑包默认 ≥3.10）、依赖安装、入口命令与预期输出——步骤 6 的清环境复现按它的**原文**执行，写错即等于评委跑不通；
     - `requirements.txt`：锁定版本的依赖清单；
@@ -25,21 +27,21 @@ description: 数学建模竞赛 T8 终检与提交专家。用于冻结内容后
     - `src/`：论文附录逐一列出的全部源程序，从 `Data-Scripts/` 复制，一份不缺（缺源程序是取消资格红线第一条）；
     - `data/`：自主查阅使用的数据资料，**赛题提供的原始数据除外**（格式规范第十一条）；
     - `figures/`、`intermediate/`：较大篇幅的中间结果图表；
-    - `AI 工具使用详情.pdf`（使用过 AI 时，文件名须完全一致）。
+    - `AI工具使用详情.pdf`（使用过 AI 时，文件名须完全一致）。
     **一律复制、不移动、不就地编辑**：权威副本留在 `Data-Scripts/` 与 `Paper-Outputs/results/`，步骤 2 的 `--code-src`/`--artifact-src` 正是逐文件比对两边哈希，源目录被当成工作副本改动就会把 `CODE_DRIFT` 变成常态噪音。复制时不要带 `.venv`、`__pycache__`、LaTeX 中间件（`build_deliverables.py` 会过滤常见噪声，但过滤不是许可）。
     **这一步此前在 T0–T7 全部执行步骤里没有主人**，于是每题都走到步骤 2 才发现目录不存在，只能在截止前的高压时段临时手工凑——与 2025A「漏交源文件」是同一个高发环节，检查端早就修了，装配端一直空着。
-2. **先建交付物分层再终检**：运行 [`../mcm-gold/templates/build_deliverables.py`](../mcm-gold/templates/build_deliverables.py) 生成 `deliverables/{submission,staging/support,print,archive}`，保存清单到 `MCM-Result/Review-Results/T8_DELIVERABLES.json`。**不得跳过这一步直接终检**——契约的 `--support-root` 指向 staging/support，`--source-root` 指向权威 `Data-Scripts/`，路径不存在时逐文件列表核对与源码嵌入核对**整组静默跳过**，报告只剩一条 `MISSING_SUPPORT_ROOT`，极易被读成「支撑包已通过终检」。2025A 演练正是如此漏掉了一个论文完全没提到的源文件和四份未嵌入附录的代码。
+2. **先建交付物分层再终检**：运行 [`../mcm-gold/templates/build_deliverables.py`](../mcm-gold/templates/build_deliverables.py) 生成 `deliverables/{submission,staging/support,print,archive}`，保存清单到 `MCM-Result/Review-Results/T8_DELIVERABLES.json`。调用 MUST 显式解决 AI 披露：传 `--ai-used`/`--no-ai-used`，或在 `--rules` 指向的赛区/赛事覆写 JSON 里写 `disclosure.ai_used`——内置默认是 `null`（未声明），未声明打包器直接 FAIL，不得把「没写」当「未使用」。赛区附加要求同样经 `--rules` 覆写文件进入生效配置（与内置 `rules-cumcm-2026.json` 深合并；附件槽位、大小上限、正文页数、AI 详情文件名都从生效配置读取），不要把规则数字手工翻译成散装参数。**不得跳过这一步直接终检**——契约的 `--support-root` 指向 staging/support，`--source-root` 指向权威 `Data-Scripts/`，路径不存在时逐文件列表核对与源码嵌入核对**整组静默跳过**，报告只剩一条 `MISSING_SUPPORT_ROOT`，极易被读成「支撑包已通过终检」。2025A 演练正是如此漏掉了一个论文完全没提到的源文件和四份未嵌入附录的代码。
 
 3. 对冻结后的阅读版、提交版、覆盖账本、七维 rubric 和实际支撑/源程序目录重新运行 [`../mcm-gold/templates/verify_paper_contract.py`](../mcm-gold/templates/verify_paper_contract.py)，保存到 `MCM-Result/Review-Results/T8_PAPER_CONTRACT.json`。缺提交版、共享正文漂移、文件列表不实、代码未嵌入、覆盖缺项或 rubric 未达目标均阻断打包；T8 不得覆盖 T7 状态。
 4. 按规则执行机器检查并保存原始输出：页数、文件大小、页码、纸张、字体嵌入、损坏、正文匿名词、PDF 属性、Office 属性、代码路径用户名、图片 EXIF、压缩包层级和非法文件。
 5. 逐项核对正文数字、图表、`RESULTS.md`、引用、目录、页码和支撑文件名。检查当前可交版本而非旧副本。
-6. 把支撑包复制到新目录，解压后建立全新环境，严格按 README/复现说明运行 `run_all`，**必须带 `--expect-problems <论文实际问数>`**；从实际输出核对关键数值、图和官方结果模板。不带该参数时 `--all` 只校验入口编号连续，防不住「整体少一问」——实测事故：支撑包 `src/` 下只有 `p1.py` 而 README 与附录都写 `p1.py…p5.py`，评委执行 `--all` 9.6 秒后看到 `[DONE]` 会认为五问全部复现，实际只跑了 1/5。核对 `[PLAN]`/`[DONE]` 行打印的问数与论文一致，不能只看有没有报错。**这一步对应格式规范第五条的取消资格红线**（缺源程序、程序不能运行、运行结果与论文不符），不是内部质量偏好：跑不通或对不上就是资格风险，必须修到通过或如实降级论文结论，不得跳过。执行 `python3 <skills-root>/mcm-gold/templates/verify_clean_reproduction.py --support-zip <support.zip> --expect-problems <N> --output MCM-Result/Review-Results/T8_CLEAN_REPRO.json`（`N` 为论文实际问数，默认依赖文件 `requirements.txt`、种子 `20260910`）。
+6. 把支撑包复制到新目录，解压后建立全新环境，严格按 README/复现说明运行 `run_all`，**必须带 `--expect-problems <论文实际问数>`**；从实际输出核对关键数值、图和官方结果模板。不带该参数时 `--all` 只校验入口编号连续，防不住「整体少一问」——实测事故：支撑包 `src/` 下只有 `p1.py` 而 README 与附录都写 `p1.py…p5.py`，评委执行 `--all` 9.6 秒后看到 `[DONE]` 会认为五问全部复现，实际只跑了 1/5。核对 `[PLAN]`/`[DONE]` 行打印的问数与论文一致，不能只看有没有报错。**这一步对应格式规范第五条的取消资格红线**（缺源程序、程序不能运行、运行结果与论文不符），不是内部质量偏好：跑不通或对不上就是资格风险，必须修到通过或如实降级论文结论，不得跳过。执行 `python3 <skills-root>/mcm-gold/templates/verify_clean_reproduction.py --support-zip <manifest中的冻结support路径> --workspace MCM-Result --expect-problems <N> --expect-results MCM-Result/Data-Scripts/EXPECTED_RESULTS.json --rules MCM-Result/Data-Scripts/CONTEST_RULES.json --release-id <本次release-id> --output MCM-Result/Review-Results/<release-id>-reproduction.json`（`N` 为论文实际问数，默认依赖文件 `requirements.txt`、种子 `20260910`）。依赖官方附件时另传 `--official-input-root MCM-Result/Competition-Materials --official-inputs MCM-Result/Data-Scripts/OFFICIAL_INPUTS.json`；官方数据无需随 ZIP 提交，但复现必须按清单注入并核哈希。stdout 子串只是诊断，每问必须核对实际新生成结果文件的必要数值/单位/容差，且保留完整日志。
 7. **逐条核验三条取消资格红线并留证**：① 附录代码 = 支撑包代码 = 清环境实跑通过（留完整日志）。三个等号各有专属机检，缺一不可：`build_deliverables.py --code-src` 管「支撑包 = 工作区」、`--artifact-src` 管「支撑包里的结果文件 = 权威产物」（填官方模板类题目的核心交付物不是代码而是 result 文件，`--code-src` 只比 .py/.r/.m 管不到它们），`verify_clean_reproduction.py` 管「实跑通过」，`verify_paper_contract.py` 的 `APPENDIX_CODE_STALE` 管「附录 = 工作区」。**前两个全绿不蕴含第三个**——PDF 是快照而代码是活的，改完源码只重打包不重编论文，前两项照样全绿，而评委拿到的论文附录印着旧代码。2025C 实测就是这样漏过去的。**`--source-root` MUST 指向权威源码目录（`Data-Scripts/`），不是支撑包副本**——指向副本时两边都是打包时的旧版，`APPENDIX_CODE_STALE` 恒不报警，检出能力归零（本轮实测过）。目录里混着的排版、绘图等非建模脚本用 `--source-exclude` 排除，被排除项会以 `SOURCE_FILES_EXCLUDED` 列出并注明「不受本项保护」；② 清环境重跑的关键数值逐项等于论文/图表/`RESULTS.md`（留比对表，差异必须追根因，禁止改论文数字凑答案）；③ 支撑包与提交论文同版本冻结、哈希一致，未混入旧副本（格式规范第十一条：支撑材料与论文内容不相符可能被取消评奖资格）。
 8. **核验本赛区附加要求**：读取 T0 登记的赛区要求逐条比对；T0 未登记时在此阻断并要求补查，不得默认只有全国级规则（格式规范第八条允许赛区另提要求）。
 9. 检查代码没有依赖未打包的绝对路径、缓存、隐藏文件或私有数据；必要时只做可解释的低风险修复并重新全检。
 9b. 跑 `verify_output_layout.py --workspace MCM-Result --write-index`：校验布局纪律（缓存与构建产物不得留在源码/交付目录、无第八个一级目录、论文已产出则结果台账必须在工作区内），并刷新工作区根的 `README.md` review 入口。**留到最后再刷新**，索引记录的是终态。
 9c. 跑 [`verify_ledgers.py`](../mcm-gold/templates/verify_ledgers.py) `--require` 本题实际用到的台账，保存到 `Review-Results/T8_LEDGERS.json`。它按 `workspace-templates.md` 的表头逐个核对 CSV 台账：缺表、只有表头、表头漂移、数据行里残留 `<实际观察>` 这类模板占位符、时间戳不是合法 ISO8601。**实测某题走完 T0–T8 时，7 个契约台账里 5 个根本没建**，而这些台账被 T4/T6/T7/T8 反复引用——「有没有建、建了有没有填」此前全靠自觉。
-10. 在参考文献之前生成或核验 2026 版“AI 工具使用声明”。已使用 AI 时，支撑材料必须含文件名完全一致的 `AI 工具使用详情.pdf`，并从 `AI_USAGE.md` 回读名称/版本或型号、用途环节、提示与过程、采纳/人工修改/核验；同时核对核心建模与分析的队员主导证据。未使用声明必须与过程档案一致。
+10. 在参考文献之前生成或核验 2026 版“AI 工具使用声明”。已使用 AI 时，支撑材料必须含文件名完全一致的 `AI工具使用详情.pdf`，并从 `AI_USAGE.md` 回读名称/版本或型号、用途环节、提示与过程、采纳/人工修改/核验；同时核对核心建模与分析的队员主导证据。未使用声明必须与过程档案一致。
 11. 跑 [`verify_search_discipline.py`](../mcm-gold/templates/verify_search_discipline.py) 并读实际输出，保存到 `Review-Results/T8_SEARCH_DISCIPLINE.json`。它从 `rules-2026.md` 解析禁入域名清单，扫全工作区：`SEARCH_LOG.md`/`RISKS.md` 里出现是登记误命中的正常职责，但必须带弃用标记；**其余任何产物里出现即视为采用**（规则原文：误开页面的内容「不得进入任何产物」）。此前 T2、T8、对抗门禁、评分契约四处都要求「无禁入域名采用记录」，却没有任何机检——四处要求，零次执行。演练期访问历年题归档等属允许，用 `--mode rehearsal` 降级并在报告里留痕。
 12. 准备 H-005 简报：最终文件名和哈希、论文契约、机器检查、清环境复现、三条红线留证、赛区要求、AI 披露、剩余风险、提交与覆盖计划。
 13. AI 不点击最终授权、不替人承担提交责任。由人确认 H-005 后执行平台操作并回读回执、下载文件、打开验证和哈希。
@@ -50,6 +52,8 @@ description: 数学建模竞赛 T8 终检与提交专家。用于冻结内容后
 18. 检查引用无 metadata-only 支撑、期刊式数据声明没有虚构 DOI/仓储/许可、非必交 Nature 风格材料未混入提交白名单。
 
 ## 产物
+
+- `Paper-Outputs/releases/<release-id>/manifest.json` 与冻结工件；`Review-Results/<release-id>-release-pre.json`。live 的 pre 状态最高 `NEEDS_HUMAN`，待实际 H-005。真实提交后另产 receipt 与 post 报告；T8 SUMMARY 按最终版本绑定契约填写 `release`，由评审检查器实际重核。仅保存几份同名 PASS JSON 不构成版本闭环。
 
 - `MCM-Result/Review-Results/T8_CLEAN_REPRO.json`：清环境复现的步骤输出、问数与关键数值核对结果。
 

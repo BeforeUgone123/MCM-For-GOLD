@@ -97,6 +97,12 @@ def write_case(
     }
     if summary_override:
         summary.update(summary_override)
+    if stage == 'T8':
+        summary.setdefault('run_mode', 'rehearsal')
+        if not summary_override or 'review_mode' not in summary_override:
+            summary['review_mode'] = 'pre_submit'
+        if not summary_override or 'status' not in summary_override:
+            summary['status'] = 'PASS_WITH_LIMITATIONS'
     summary_path.write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )

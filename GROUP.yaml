@@ -46,7 +46,7 @@ candidate_checks:
   - "concise-but-complete paper at 11 pages only warns with DEPTH_FORM_CHECKS_PASSED and still passes"
   - "frozen 2025B post-hoc rerun returns NEEDS_EXPANSION with QUESTION_PROSE_FLOOR (validation/2025B-writing-norms-posthoc)"
 required_forward_validation:
-  - "one discovery run plus one different-family validation across at least two mathematical families"
+  - "two discovery runs plus one different-family validation across at least two mathematical families; this is the total requirement, and each credited run must have a frozen run-id and evidence"
   - "one healthy-paper positive control where every depth form check passes at or above the floors"
   - "abstract/evaluation auto-location verified on the Word route, not only the LaTeX/pdftotext route"
   - "floor numbers cross-checked against officially published award lists; current values come from 5+3 self-reported winning papers"

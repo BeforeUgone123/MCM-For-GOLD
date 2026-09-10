@@ -18,6 +18,8 @@ description: 数学建模竞赛 T7 论文与图表专家。内置 Nature SourceM
 
 ## 执行
 
+进入论文验收前读取[比赛迭代契约](../mcm-gold/references/competition-iteration.md)与[最终版本绑定](../mcm-gold/references/release-workflow.md)。下面第 21 步论文契约必须同时带 `--rules <T0规则文件> --iteration-workspace MCM-Result --problem <所选题号>`；T8 对冻结副本重跑时另带 `--release-id`。实际检查逐问基线、探针证据和依赖失效；存在活跃 STALE 节点时先按影响清单返工，旧 PASS 不得继续作为正文依据。单阶段草稿缺这些输入时只作候选，不得把 `ITERATION_NOT_RUN` 当完整验收。
+
 1. 先生成唯一 `MCM_SOURCE_MODEL.yaml`：工作类型、论证弧、中心交付、难点、路线、主张、关键证据、信任检验、创新、复用价值、限制和物理工件。只引用已有 C/R/S/F-id。
 2. 冻结中心主张、证据层级、适用范围和限制。未经 T6 确认的结果不得进入摘要确定性结论。
 3. 为每张主图完成 figure contract：核心结论、角色、archetype、面板、源表、脚本、视觉编码、统计、失败状态和 caption boundary。
@@ -43,7 +45,7 @@ description: 数学建模竞赛 T7 论文与图表专家。内置 Nature SourceM
 15. 参考文献逐条取自 [`literature-library.md`](../mcm-gold/references/literature-library.md)、前沿卡源列或 `SOURCES.md` 中实际核验过的条目；**禁止凭印象补写卷期页**。环境缺 `bibtex/natbib` 时手写 `thebibliography`，每条著录完成后用 `https://doi.org/<DOI>` 或本地全文实核一次——编造文献按反幻觉铁律视为造假。
 16. `paper_format=word` 时，从 SourceModel 建 DocumentSpec，并直接用 `officecli` 生成和回读实际 DOCX；LaTeX 主线不绕到 Office。题面要求 PPTX 时从同一 SourceModel 建 SlideSpec 和实际 PPTX，不停在大纲。
 17. 论文正文不出现训练状态、内部 H/R 编号、责任边界、支撑清单或不可提交横幅；这些只留在论文外工作区。
-18. 在参考文献之前设置 2026 版“AI 工具使用声明”，从实际 `AI_USAGE.md` 二选一回填原文。使用 AI 时生成 `AI 工具使用详情.pdf` 并逐项回读工具名称/版本或型号、用途环节、提示与过程、采纳/人工修改/核验及核心建模与分析的队员主导证据；不把 AI 工具列入参考文献，不沿用 2025 版正文逐处标注旧模板。
+18. 在参考文献之前设置 2026 版“AI 工具使用声明”，从实际 `AI_USAGE.md` 二选一回填原文。使用 AI 时生成 `AI工具使用详情.pdf` 并逐项回读工具名称/版本或型号、用途环节、提示与过程、采纳/人工修改/核验及核心建模与分析的队员主导证据；不把 AI 工具列入参考文献，不沿用 2025 版正文逐处标注旧模板。
 19. LaTeX 路线只维护一个 `MCM-Result/Paper-Outputs/paper/body.tex` 科学正文源；`main.tex` 只引入正文，`*_submission.tex` 引入同一正文后追加由最终支撑目录实际遍历生成的文件列表与全部 `\lstinputlisting` 源程序。Word 路线也必须从同一 DocumentSpec 生成两版并做正文回读比对。
 20. 逐行填写固定七维 `T7_RUBRIC_REVIEW.csv`。总分低于 `CONFIG.target.rubric_threshold` 或任一单项低于及格线时，修复实质缺口并让论文契约返回 `NEEDS_EXPANSION`；T7 阶段不得 `PASS/PASS_WITH_LIMITATIONS`，不能以自创评分表绕过。
 21. 对最终阅读版、提交版、覆盖账本、rubric 和实际支撑/源程序目录运行 [`../mcm-gold/templates/verify_paper_contract.py`](../mcm-gold/templates/verify_paper_contract.py)，保存到 `MCM-Result/Review-Results/T7_PAPER_CONTRACT.json`。**带 `--results-ledger MCM-Result/Intermediate-Outputs/RESULTS.md`**，核验每条 R-id 的数值确实进了论文——终检清单的「正文数字 = RESULTS.md」此前全靠人工比对，台账登记了结果而论文里查无此数，说明两者已脱节。契约错误必须修复；`NEEDS_EXPANSION` 必须按 expansion_items 逐条实质扩写（补齐每问正文、编号公式、结果表或摘要、模型评价密度）并重跑契约直至通过，不得只调阈值或用文字掩饰缺口；阅读版触线（<14 页或 <10000 字）时以形态检查为准，形态项缺失即 `NEEDS_EXPANSION`，全过则契约记录 `DEPTH_FORM_CHECKS_PASSED` 豁免留痕，不按页数填充。

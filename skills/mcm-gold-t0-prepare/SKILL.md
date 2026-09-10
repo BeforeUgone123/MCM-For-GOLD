@@ -17,9 +17,11 @@ description: 数学建模竞赛 T0 赛前准备专家。用于核验最新赛事
 
 ## 执行
 
+按[最终版本绑定](../mcm-gold/references/release-workflow.md)保存赛事/赛区规则 JSON，传给打包器和论文检查器的 `--rules`；明确实际 AI 使用状态、大小限制及独立上传槽位。规则只记入 Markdown 而未传给工具，不算执行配置已生效。
+
 1. 从官方来源重新核验规则、页数、文件大小、匿名、支撑材料、AI 披露和提交窗口。距查证日超过 30 天或规则已更新时，不沿用旧摘要。
 2. 逐条重核[规则包](../mcm-gold/references/rules-2026.md)第一节标为 `URL_ONLY` 的事实——**比赛起止时间、报名截止、相似度红线、报送比例**在仓库内没有快照和哈希，且评阅规范仍是上一届版本。CONFIG 的 `start_time`/`end_time` 直接决定 74 小时状态机，核对后写 S-id 再固化；核不到就标 `UNCONFIRMED` 并阻断 live 模式，不得沿用本表默认值开钟。
-3. **查证本赛区附加要求**：格式规范第八条允许"各赛区可以对论文做相应的要求"，官方无统一入口，须从本校教务或赛区组委会渠道获取。查到的附加要求写入 CONFIG 与终检清单并记 S-id；确认无附加要求时同样记录查证渠道与时间，不得默认"只有全国级规则"。
+3. **查证本赛区附加要求**：格式规范第八条允许"各赛区可以对论文做相应的要求"，官方无统一入口，须从本校教务或赛区组委会渠道获取。查到的附加要求写入 CONFIG 与终检清单并记 S-id；确认无附加要求时同样记录查证渠道与时间，不得默认"只有全国级规则"。会影响机器检查的项（附件大小、正文页数、文件命名、附件槽位、AI 披露）同时落成一个 JSON 覆写文件，由打包器与检查器经 `--rules` 读取——生效规则的唯一来源是 [`rules-cumcm-2026.json`](../mcm-gold/templates/rules-cumcm-2026.json)（可用 `rules_config.py --rules <覆写.json>` 查看深合并后的生效值与哈希），规则查对了但工具仍按默认值产物是已登记的失效模式（见第三节文件名空格差异登记）。
 4. 运行共享的 [`env_check.sh`](../mcm-gold/templates/env_check.sh)，把实际输出保存到 `MCM-Result/Intermediate-Outputs/logs/`，并记录版本、缺包、字体、LaTeX、Office、求解器和联网能力。
 5. 固定依赖、随机种子、编码、时区和字体；用最小依赖集而非临时堆包。缺工具时选择可维护降级路线并写 `RISKS.md`。
 6. 准备论文骨架、图表样式、引用方式、代码入口和状态台账。使用 [`paper-templates.md`](../mcm-gold/templates/paper-templates.md)、[`workspace-templates.md`](../mcm-gold/templates/workspace-templates.md)与 [`run_all.py`](../mcm-gold/templates/run_all.py)。
