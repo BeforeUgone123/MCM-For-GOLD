@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "contest": "CUMCM 2026",
+  "sources": [
+    "论文格式规范（2026 修订稿）第 4/10/11 条：正文 ≤30 页、论文与支撑材料两个独立电子文件各 ≤20 MB",
+    "AI 工具使用规定（2026 试行）第 4 条：详情文件名以官网现行 HTML 为准（2026-09-10 重核，AI 后无空格）；仓库 PDF 快照同条印有空格，差异见 references/rules-2026.md 第三节"
+  ],
+  "paper": {
+    "max_body_pages": 30,
+    "reader_file": "main.pdf",
+    "submission_pattern": "*_submission.pdf",
+    "forbidden_submission_names": ["main.pdf"]
+  },
+  "support": {
+    "archive_format": "zip"
+  },
+  "disclosure": {
+    "ai_used": null,
+    "ai_detail_file": "AI工具使用详情.pdf"
+  },
+  "attachment_slots": [
+    {
+      "slot": "paper",
+      "path": "submission/paper.pdf",
+      "max_bytes": 20971520,
+      "kind": "pdf"
+    },
+    {
+      "slot": "support",
+      "path": "submission/support.zip",
+      "max_bytes": 20971520,
+      "kind": "zip"
+    }
+  ]
+}
