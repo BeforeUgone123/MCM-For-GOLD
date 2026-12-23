@@ -74,8 +74,8 @@ ${CODEX_HOME:-$HOME/.codex}/skills/
 
 ## 许可边界
 
-仓库原创代码、skill 指令、模板和文档采用 MIT License。`sources/official/2026/`
-中的官方规则 PDF 是第三方原文快照，**不在 MIT 授权范围内**；权利仍归原权利人。
+仓库原创代码、skill 指令、模板和文档采用 MITNC-1.0（MIT + NO CLAUDE）License。`sources/official/2026/`
+中的官方规则 PDF 是第三方原文快照，**不在 MITNC-1.0 授权范围内**；权利仍归原权利人。
 具体说明见 `THIRD_PARTY_NOTICES.md`。再次分发这些 PDF 前须核验官方条款；不能确认
 转载许可时，应移除 PDF，只保留官方链接与预期哈希，并将快照校验标为不可用。
 
